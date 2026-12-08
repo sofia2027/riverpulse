@@ -1,0 +1,74 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it and the datasets it depends on."
+title: "riverpulse: GloFAS river discharge animations for any river network"
+abstract: >-
+  A Python package that turns a country name or a user-supplied shapefile into an
+  animated map of river discharge, using the GloFAS reanalysis and the HydroRIVERS
+  network, with reach-to-cell matching corrected for arid and ephemeral rivers.
+type: software
+authors:
+  - family-names: Lazar
+    given-names: Sofia
+    orcid: "https://orcid.org/0000-0002-4452-1014"
+version: 0.1.0
+date-released: "2026-12-08"
+license: MIT
+repository-code: "https://github.com/sofia2027/riverpulse"
+url: "https://github.com/sofia2027/riverpulse"
+keywords:
+  - GloFAS
+  - hydrology
+  - river discharge
+  - flood
+  - visualisation
+references:
+  - type: article
+    title: "GloFAS-ERA5 operational global river discharge reanalysis 1979-present"
+    authors:
+      - family-names: Harrigan
+        given-names: Shaun
+      - family-names: Zsoter
+        given-names: Ervin
+      - family-names: Alfieri
+        given-names: Lorenzo
+      - family-names: Prudhomme
+        given-names: Christel
+      - family-names: Salamon
+        given-names: Peter
+      - family-names: Wetterhall
+        given-names: Fredrik
+      - family-names: Barnard
+        given-names: Christopher
+      - family-names: Cloke
+        given-names: Hannah
+      - family-names: Pappenberger
+        given-names: Florian
+    journal: "Earth System Science Data"
+    volume: 12
+    start: 2043
+    end: 2060
+    year: 2020
+    doi: "10.5194/essd-12-2043-2020"
+  - type: data
+    title: "River discharge and related historical data from the Global Flood Awareness System"
+    authors:
+      - name: "Copernicus Emergency Management Service"
+    year: 2019
+    doi: "10.24381/cds.a4fdd6b9"
+    notes: "Accessed through the Copernicus Early Warning Data Store under the CEMS-FLOODS datasets licence."
+  - type: article
+    title: >-
+      Global river hydrography and network routing: baseline data and new approaches to
+      study the world's large river systems
+    authors:
+      - family-names: Lehner
+        given-names: Bernhard
+      - family-names: Grill
+        given-names: Guenther
+    journal: "Hydrological Processes"
+    volume: 27
+    issue: 15
+    start: 2171
+    end: 2186
+    year: 2013
+    notes: "HydroRIVERS v1.0. Data is available at www.hydrosheds.org."
