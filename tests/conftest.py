@@ -123,3 +123,68 @@ def write_legacy_terrain_bin(path, nx=1, ny=1, z=4, x0=8, y0=9):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(head + dem.tobytes())
     return out
+
+
+# ---------------------------------------------------------------- matching helpers
+#
+# A synthetic grid with one wet channel column and dry cells either side, plus reaches
+# placed on it. No GloFAS data: the licence forbids shipping any.
+
+GRID_LAT0, GRID_LON0, GRID_STEP, GRID_N = -22.0, 15.0, 0.05, 11
+CHANNEL_COL = 5
+
+
+class Grid:
+    def __init__(self, q):
+        self.q = q
+        self.lat = GRID_LAT0 - np.arange(GRID_N) * GRID_STEP
+        self.lon = GRID_LON0 + np.arange(GRID_N) * GRID_STEP
+
+    def mean_at(self, flat_index):
+        return float(self.q.mean(0).ravel()[flat_index])
+
+
+def grid_with_channel(mean=10.0, dry=0.002, days=120, col=CHANNEL_COL):
+    q = np.full((days, GRID_N, GRID_N), dry, dtype=np.float32)
+    q[:, :, col] = mean
+    return Grid(q)
+
+
+def grid_with_distant_channel(offset_cells=5, mean=10.0, dry=0.002):
+    return grid_with_channel(mean=mean, dry=dry, col=CHANNEL_COL + offset_cells)
+
+
+def empty_grid(days=120):
+    return Grid(np.zeros((days, GRID_N, GRID_N), dtype=np.float32))
+
+
+def reach(dis_av=1.0, upland=1000.0, row=5, col=CHANNEL_COL, rid=1):
+    """One reach whose midpoint sits on a given grid cell."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    lon = GRID_LON0 + col * GRID_STEP
+    lat = GRID_LAT0 - row * GRID_STEP
+    geom = LineString([(lon - 0.01, lat), (lon + 0.01, lat)])
+    return gpd.GeoDataFrame(
+        [dict(HYRIV_ID=rid, NEXT_DOWN=0, MAIN_RIV=1, UPLAND_SKM=float(upland),
+              DIS_AV_CMS=float(dis_av), LENGTH_KM=10.0, ENDORHEIC=0, geometry=geom)],
+        crs=4326)
+
+
+def reaches(n=3, **kw):
+    import pandas as pd
+    import geopandas as gpd
+    parts = [reach(row=2 + i, rid=i + 1, **kw) for i in range(n)]
+    return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), crs=4326)
+
+
+def match_on(grid, rs, **kw):
+    from riverpulse.prepare import match_cells
+    return match_cells(rs, grid.q, grid.lat, grid.lon, **kw)
+
+
+def series_for(rs, grid, **kw):
+    from riverpulse.prepare import match_cells, series_from_cells
+    cells, rep = match_cells(rs, grid.q, grid.lat, grid.lon, **kw)
+    return series_from_cells(rs, grid.q, cells, rep, **kw), rep
