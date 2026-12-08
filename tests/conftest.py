@@ -188,3 +188,26 @@ def series_for(rs, grid, **kw):
     from riverpulse.prepare import match_cells, series_from_cells
     cells, rep = match_cells(rs, grid.q, grid.lat, grid.lon, **kw)
     return series_from_cells(rs, grid.q, cells, rep, **kw), rep
+
+
+def grid_custom(cells, days=120, dry=0.002, n=GRID_N, dlat=GRID_STEP, dlon=GRID_STEP,
+                ascending=False):
+    """A grid with specific (row, col) -> mean values, everything else `dry`."""
+    q = np.full((days, n, n), dry, dtype=np.float32)
+    for (r, c), v in cells.items():
+        q[:, r, c] = v
+    g = Grid.__new__(Grid)
+    g.q = q
+    g.lat = (GRID_LAT0 - n * dlat + np.arange(n) * dlat) if ascending \
+        else (GRID_LAT0 - np.arange(n) * dlat)
+    g.lon = GRID_LON0 + np.arange(n) * dlon
+    return g
+
+
+def reach_at(lon, lat, dis_av=0.0, upland=1000.0, rid=1):
+    import geopandas as gpd
+    from shapely.geometry import LineString
+    return gpd.GeoDataFrame(
+        [dict(HYRIV_ID=rid, NEXT_DOWN=0, MAIN_RIV=1, UPLAND_SKM=float(upland),
+              DIS_AV_CMS=float(dis_av), LENGTH_KM=10.0, ENDORHEIC=0,
+              geometry=LineString([(lon - 0.005, lat), (lon + 0.005, lat)]))], crs=4326)

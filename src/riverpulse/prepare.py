@@ -32,6 +32,9 @@ MAIN_UPLAND = 1000.0    # km2: at or above this, a reach is a main channel
 SEARCH = 2              # cells either side of the midpoint
 DIST_PENALTY = 0.08     # cost per cell of distance, as in the reference projects
 RESCALE_LO, RESCALE_HI = 0.5, 2.0
+RESCALE_CAP = 20.0      # beyond this the cell is not undersized, the match has failed
+SNAP_CAP = 10.0         # a snapped cell may not exceed this times the reach's expected flow
+SNAP_MIN_FRAC = 0.25    # ... and must carry at least this share of the window's best cell
 _FLOOR = 1e-3
 
 
@@ -44,6 +47,11 @@ class MatchReport:
     n_snapped: int
     n_rescaled: int
     n_dead: int
+    n_snap_rejected: int = 0
+    n_rescale_refused: int = 0
+    specific_q: float | None = None
+    snapped: "np.ndarray | None" = None
+    cell_mean: "np.ndarray | None" = None
 
     def summary(self) -> str:
         def pct(n):
@@ -52,10 +60,12 @@ class MatchReport:
             f"{self.n_reaches:,} reaches matched to GloFAS cells\n"
             f"  {self.n_no_target:,} ({pct(self.n_no_target)}) had no usable mean flow in "
             f"HydroRIVERS\n"
-            f"  {self.n_snapped:,} ({pct(self.n_snapped)}) were main channels and snapped to the "
-            f"model's own channel\n"
+            f"    of those, {self.n_snapped:,} were main channels and snapped to the model's own "
+            f"channel\n"
+            f"    and {self.n_snap_rejected:,} snaps were rejected as implausibly large for the "
+            f"reach's catchment\n"
             f"  {self.n_rescaled:,} ({pct(self.n_rescaled)}) were rescaled to the reach's own "
-            f"mean flow\n"
+            f"mean flow, and {self.n_rescale_refused:,} were too far off to rescale\n"
             f"  {self.n_dead:,} ({pct(self.n_dead)}) landed on dead cells -- ones the model "
             f"keeps at zero all year, which is a matching failure, not a dry river"
         )
@@ -79,69 +89,143 @@ def _midpoints(reaches, proj: str | None = None):
 
 
 def match_cells(reaches, q, lat, lon, search: int = SEARCH, weak_flow: float = WEAK_FLOW,
-                main_upland: float = MAIN_UPLAND, proj: str | None = None, **_ignored):
+                main_upland: float = MAIN_UPLAND, proj: str | None = None,
+                snap_cap: float = SNAP_CAP):
     """Pick a GloFAS cell for every reach. Returns (flat cell indices, MatchReport).
 
     Three cases:
       DIS_AV_CMS >= weak_flow                        match on closeness of annual mean
-      DIS_AV_CMS <  weak_flow and upland >= main     snap to the largest mean nearby
-      otherwise                                      leave it on a quiet cell
+      DIS_AV_CMS <  weak_flow and upland >= main     snap to the nearest plausible channel
+      otherwise                                      keep the cell under the midpoint
+
+    The snap takes the NEAREST qualifying cell rather than the largest, and refuses any
+    cell carrying more than `snap_cap` times what the reach's own catchment could plausibly
+    produce. Taking the largest is how a 1,200 km2 reach ends up with a 300 m3/s trunk from
+    two cells away; the plausibility cap is scale-free because it is calibrated from the
+    reaches in this very dataset that do have a usable mean.
     """
-    q = np.asarray(q)
+    q = np.nan_to_num(np.asarray(q, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     lat = np.asarray(lat, float)
     lon = np.asarray(lon, float)
     n_lat, n_lon = len(lat), len(lon)
-    step = abs(float(lat[1] - lat[0])) if n_lat > 1 else abs(float(lon[1] - lon[0]))
+    if n_lat < 2 or n_lon < 2:
+        raise ValueError(f"the grid must have at least 2x2 cells, got {n_lat}x{n_lon}")
+    dlat = float(lat[1] - lat[0])
+    dlon = float(lon[1] - lon[0])
+    for name, axis, d in (("latitude", lat, dlat), ("longitude", lon, dlon)):
+        if not np.allclose(np.diff(axis), d, rtol=1e-3, atol=1e-9):
+            raise ValueError(f"the {name} axis is not regularly spaced")
     qmean = q.mean(0)
 
     mlon, mlat = _midpoints(reaches, proj)
-    iy0 = np.clip(np.round((lat[0] - mlat) / step).astype(int), 0, n_lat - 1)
-    ix0 = np.clip(np.round((mlon - lon[0]) / step).astype(int), 0, n_lon - 1)
+    # signed steps, so a south-to-north axis indexes correctly instead of collapsing to row 0
+    fy = (mlat - lat[0]) / dlat
+    fx = (mlon - lon[0]) / dlon
+    iy0 = np.round(fy).astype(int)
+    ix0 = np.round(fx).astype(int)
+    outside = (iy0 < 0) | (iy0 >= n_lat) | (ix0 < 0) | (ix0 >= n_lon)
+    if outside.any():
+        k = int(np.argmax(outside))
+        raise ValueError(
+            f"{int(outside.sum())} reach(es) have midpoints outside the discharge grid, "
+            f"the first at {mlat[k]:.3f} N {mlon[k]:.3f} E. Clipping them to the edge would "
+            "assign a cell from the wrong river; fetch a grid that covers the area instead."
+        )
 
     dis = np.asarray(reaches["DIS_AV_CMS"].values, float)
     upland = np.asarray(reaches["UPLAND_SKM"].values, float)
-    no_target = dis < weak_flow
+    if not np.isfinite(upland).all():
+        raise ValueError("UPLAND_SKM contains non-finite values")
+    # a NaN mean is an absent mean, not a large one
+    no_target = ~(dis >= weak_flow)
+    dis = np.where(np.isfinite(dis), dis, 0.0)
     snap = no_target & (upland >= main_upland)
     target = np.log10(np.maximum(dis, _FLOOR))
 
+    # Specific discharge from the reaches that do have a usable mean, used only to judge
+    # whether a candidate cell is plausible for a given catchment.
+    usable = (~no_target) & (upland > 0)
+    specific_q = float(np.median(dis[usable] / upland[usable])) if usable.any() else None
+    ceiling = (snap_cap * specific_q * upland) if specific_q else np.full(len(dis), np.inf)
+
+    # First pass: how wet is the best cell anywhere in each reach's window? A snap candidate
+    # has to be a real channel, not merely non-zero -- in an arid grid every cell carries a
+    # trickle, and a threshold near zero would make the reach's own dry cell "qualify" and
+    # the snap would never move at all.
+    window_max = np.zeros(len(reaches))
+    for dy in range(-search, search + 1):
+        for dx in range(-search, search + 1):
+            yy = np.clip(iy0 + dy, 0, n_lat - 1)
+            xx = np.clip(ix0 + dx, 0, n_lon - 1)
+            window_max = np.maximum(window_max, qmean[yy, xx])
+    snap_floor = SNAP_MIN_FRAC * window_max
+
     best = np.full(len(reaches), -1, dtype=np.int64)
     best_cost = np.full(len(reaches), np.inf)
+    snap_blocked = np.zeros(len(reaches), bool)
     for dy in range(-search, search + 1):
         for dx in range(-search, search + 1):
             yy = np.clip(iy0 + dy, 0, n_lat - 1)
             xx = np.clip(ix0 + dx, 0, n_lon - 1)
             cm = qmean[yy, xx]
-            penalty = DIST_PENALTY * float(np.hypot(dy, dx))
+            dist = float(np.hypot(dy, dx))
+            penalty = DIST_PENALTY * dist
             match_cost = np.abs(np.log10(np.maximum(cm, _FLOOR)) - target) + penalty
-            snap_cost = -np.log10(np.maximum(cm, 1e-6)) + penalty
-            cost = np.where(snap, snap_cost, match_cost)
+            # snapping: nearest wet-enough cell wins, and an implausible one cannot win at all
+            wet = (cm > _FLOOR) & (cm >= snap_floor)
+            plausible = cm <= ceiling
+            snap_cost = np.where(wet & plausible, dist - 1e-6 * np.log10(np.maximum(cm, 1e-6)),
+                                 np.inf)
+            snap_blocked |= snap & wet & ~plausible
+            # case 3 keeps the cell under its own midpoint: distance alone, no magnitude term
+            keep_cost = np.full(len(dis), dist)
+            cost = np.where(snap, snap_cost, np.where(no_target, keep_cost, match_cost))
             hit = cost < best_cost
             best[hit] = (yy * n_lon + xx)[hit]
             best_cost[hit] = cost[hit]
 
+    # a snap that found nothing plausible falls back to its own midpoint cell
+    stranded = snap & ~np.isfinite(best_cost)
+    if stranded.any():
+        best[stranded] = (iy0 * n_lon + ix0)[stranded]
+    if (best < 0).any():
+        raise AssertionError("internal error: a reach was left without a cell")
+
     flat_mean = qmean.ravel()
     dead = q.reshape(len(q), -1)[:, best].max(0) <= 0
-    report = MatchReport(n_reaches=len(reaches), n_no_target=int(no_target.sum()),
-                         n_snapped=int(snap.sum()), n_rescaled=0, n_dead=int(dead.sum()))
-    report._snap = snap            # carried so series_from_cells does not re-derive it
-    report._cell_mean = flat_mean[best]
+    snapped_ok = snap & ~stranded
+    report = MatchReport(
+        n_reaches=len(reaches), n_no_target=int(no_target.sum()),
+        n_snapped=int(snapped_ok.sum()), n_rescaled=0, n_dead=int(dead.sum()),
+        n_snap_rejected=int(snap_blocked.sum()), specific_q=specific_q,
+        snapped=snapped_ok, cell_mean=flat_mean[best],
+    )
     return best, report
 
 
-def series_from_cells(reaches, q, cells, report: MatchReport, weak_flow: float = WEAK_FLOW,
-                      **_ignored) -> np.ndarray:
+def series_from_cells(reaches, q, cells, report: MatchReport,
+                      weak_flow: float = WEAK_FLOW, cap: float = RESCALE_CAP) -> np.ndarray:
     """Daily discharge per reach, rescaled where the chosen cell is the wrong size.
 
-    A cell more than a factor of two away from the reach's own long-term mean is the 5 km
-    grid failing to resolve a small stream, so its daily shape is kept and its magnitude
-    corrected. Reaches that were snapped are never rescaled: a zero mean is not a target.
+    A cell within a factor of `cap` but outside [0.5, 2] of the reach's own long-term mean
+    is the 5 km grid failing to resolve a small stream: keep its shape, correct its
+    magnitude. Beyond `cap` the match itself has failed, and multiplying a dry cell's
+    numerical noise by 50,000 would produce a series with the right mean and no meaning,
+    so it is left alone and counted. Snapped reaches are never rescaled, which is read from
+    the report rather than re-derived, so the two calls cannot disagree about weak_flow.
     """
-    q = np.asarray(q)
+    q = np.nan_to_num(np.asarray(q, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     series = q.reshape(len(q), -1)[:, cells].T.astype(np.float32).copy()
     dis = np.asarray(reaches["DIS_AV_CMS"].values, float)
-    cell_mean = np.maximum(series.mean(1), 1e-4)
-    ratio = dis / cell_mean
-    rescale = ((ratio < RESCALE_LO) | (ratio > RESCALE_HI)) & (dis >= weak_flow)
+    dis = np.where(np.isfinite(dis), dis, 0.0)
+    snapped = report.snapped if report.snapped is not None else np.zeros(len(dis), bool)
+    cell_mean = series.mean(1)
+    alive = cell_mean > 0
+    ratio = np.divide(dis, np.maximum(cell_mean, 1e-12), out=np.zeros_like(dis), where=alive)
+    off = ((ratio < RESCALE_LO) | (ratio > RESCALE_HI)) & alive & (dis >= weak_flow) & ~snapped
+    refused = off & ((ratio > cap) | (ratio < 1.0 / cap))
+    rescale = off & ~refused
     series[rescale] *= ratio[rescale, None].astype(np.float32)
     report.n_rescaled = int(rescale.sum())
+    report.n_rescale_refused = int(refused.sum())
     return series

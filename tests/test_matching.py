@@ -27,9 +27,16 @@ def test_a_big_channel_with_a_zero_mean_is_snapped_to_the_model_channel():
 
 
 def test_a_small_wadi_with_a_zero_mean_is_left_alone():
-    g = grid_with_channel()
-    cells, rep = match_on(g, reach(dis_av=0.0, upland=118))
-    assert g.mean_at(cells[0]) < 0.1
+    """It keeps the cell under its own midpoint, and is never snapped to the trunk.
+
+    Rewritten after review. The original put the wadi *on* the channel column and asserted
+    the matched cell was dry, which only passed because case 3 was relocating it to the
+    emptiest cell nearby -- the very bug this module exists to remove.
+    """
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 0.004, (5, 7): 40.0})
+    cells, rep = match_on(g, reach_at(g.lon[5], g.lat[5], dis_av=0.0, upland=118))
+    assert g.mean_at(cells[0]) == pytest.approx(0.004, rel=0.05)
     assert rep.n_snapped == 0
 
 
@@ -60,8 +67,16 @@ def test_both_thresholds_are_parameters():
 
 
 def test_the_series_is_rescaled_when_the_cell_is_off_by_more_than_two():
-    s, rep = series_for(reach(dis_av=100.0, upland=5000), grid_with_channel(mean=1.0))
-    assert s.mean() == pytest.approx(100.0, rel=0.1)
+    # ratio 5: the grid under-resolving a small stream, which is what rescaling is for.
+    # The original used ratio 100, which is a failed match, not an undersized cell.
+    s, rep = series_for(reach(dis_av=5.0, upland=5000), grid_with_channel(mean=1.0))
+    assert s.mean() == pytest.approx(5.0, rel=0.1)
+    assert rep.n_rescaled == 1 and rep.n_rescale_refused == 0
+
+
+def test_the_rescale_also_corrects_a_cell_that_is_too_large():
+    s, rep = series_for(reach(dis_av=2.0, upland=5000), grid_with_channel(mean=10.0))
+    assert s.mean() == pytest.approx(2.0, rel=0.1)
     assert rep.n_rescaled == 1
 
 
@@ -87,3 +102,123 @@ def test_series_shape_is_reach_by_day():
     g = grid_with_channel(days=37)
     s, _ = series_for(reaches(n=3), g)
     assert s.shape == (3, 37)
+
+
+# ---------------------------------------------------------------- review findings
+# Added after an independent review of this module. Each of these inputs passed the
+# original suite and produced silently wrong discharge.
+
+def test_a_left_alone_reach_keeps_its_own_cell_rather_than_the_emptiest_one():
+    """The original bug, surviving in case 3: target log10(1e-3) hunts the driest cell."""
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 2.0, (5, 7): 0.0001})
+    cells, _ = match_on(g, reach_at(g.lon[5], g.lat[5], dis_av=0.0, upland=300))
+    assert g.mean_at(cells[0]) == pytest.approx(2.0, rel=0.05)
+
+
+def test_the_snap_does_not_steal_an_implausibly_large_neighbour():
+    """A 1,200 km2 reach must not take a 300 m3/s trunk two cells away."""
+    from conftest import grid_custom, reach_at
+    import geopandas as gpd
+    import pandas as pd
+    g = grid_custom({(5, 5): 0.3, (5, 7): 300.0})
+    # a sibling with a real mean so the regional specific discharge can be estimated
+    sib = reach_at(g.lon[5], g.lat[2], dis_av=0.6, upland=1000.0, rid=2)
+    rs = gpd.GeoDataFrame(pd.concat(
+        [reach_at(g.lon[5], g.lat[5], dis_av=0.0, upland=1200.0), sib], ignore_index=True), crs=4326)
+    cells, rep = match_on(g, rs)
+    assert g.mean_at(cells[0]) < 10.0
+    assert rep.n_snap_rejected >= 1
+
+
+def test_the_snap_still_reaches_a_genuinely_under_drained_channel():
+    """The Ugab case: the model's channel is weak but real, and must still be found."""
+    from conftest import grid_custom, reach_at
+    import geopandas as gpd
+    import pandas as pd
+    g = grid_custom({(5, 6): 1.9})
+    sib = reach_at(g.lon[5], g.lat[2], dis_av=0.6, upland=1000.0, rid=2)
+    rs = gpd.GeoDataFrame(pd.concat(
+        [reach_at(g.lon[5], g.lat[5], dis_av=0.0, upland=29_440), sib], ignore_index=True), crs=4326)
+    cells, rep = match_on(g, rs)
+    assert g.mean_at(cells[0]) == pytest.approx(1.9, rel=0.05)
+
+
+def test_nan_discharge_never_yields_a_negative_cell_index():
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 2.0})
+    g.q[:, 5, 5] = np.nan
+    cells, rep = match_on(g, reach_at(g.lon[5], g.lat[5], dis_av=0.0, upland=300))
+    assert cells.min() >= 0
+
+
+def test_a_nan_long_term_mean_is_treated_as_no_target():
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 2.0})
+    cells, rep = match_on(g, reach_at(g.lon[5], g.lat[5], dis_av=float("nan"), upland=29_440))
+    assert cells.min() >= 0 and rep.n_no_target == 1
+
+
+def test_an_ascending_latitude_axis_is_indexed_correctly():
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 7.0}, ascending=True)
+    cells, _ = match_on(g, reach_at(g.lon[5], g.lat[5], dis_av=5.0, upland=1000))
+    assert g.mean_at(cells[0]) == pytest.approx(7.0, rel=0.05)
+
+
+def test_unequal_latitude_and_longitude_spacing_is_indexed_correctly():
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 7.0}, dlat=0.05, dlon=0.10)
+    cells, _ = match_on(g, reach_at(g.lon[5], g.lat[5], dis_av=5.0, upland=1000))
+    assert g.mean_at(cells[0]) == pytest.approx(7.0, rel=0.05)
+
+
+def test_a_reach_outside_the_grid_is_refused_not_clipped_to_the_edge():
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 7.0})
+    with pytest.raises(ValueError, match="outside"):
+        match_on(g, reach_at(g.lon[5] + 3.0, g.lat[5] - 3.0, dis_av=5.0, upland=1000))
+
+
+def test_an_absurd_rescale_is_refused_and_counted():
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(5, 5): 0.002})
+    s, rep = series_for(reach_at(g.lon[5], g.lat[5], dis_av=100.0, upland=5000), g)
+    assert rep.n_rescale_refused >= 1
+    assert s.mean() < 50.0
+
+
+def test_the_cell_index_is_row_major_on_a_non_square_grid():
+    from conftest import grid_custom, reach_at
+    g = grid_custom({(3, 7): 9.0})
+    cells, _ = match_on(g, reach_at(g.lon[7], g.lat[3], dis_av=8.0, upland=1000))
+    assert cells[0] == 3 * len(g.lon) + 7
+
+
+def test_a_mixed_batch_snaps_and_matches_in_the_same_call():
+    from conftest import grid_custom, reach_at
+    import geopandas as gpd
+    import pandas as pd
+    g = grid_custom({(3, 5): 12.0, (7, 5): 12.0})
+    rs = gpd.GeoDataFrame(pd.concat([
+        reach_at(g.lon[5], g.lat[3], dis_av=12.0, upland=5000, rid=1),      # matched
+        reach_at(g.lon[5], g.lat[7], dis_av=0.0, upland=29_440, rid=2),     # snapped
+    ], ignore_index=True), crs=4326)
+    cells, rep = match_on(g, rs)
+    assert rep.n_snapped == 1
+    assert g.mean_at(cells[0]) == pytest.approx(12.0, rel=0.05)
+    assert g.mean_at(cells[1]) == pytest.approx(12.0, rel=0.05)
+
+
+def test_a_snapped_reach_is_not_rescaled_even_with_a_different_weak_flow():
+    g = grid_with_channel(mean=10.0)
+    from riverpulse.prepare import match_cells, series_from_cells
+    rs = reach(dis_av=0.02, upland=29_440)
+    cells, rep = match_cells(rs, g.q, g.lat, g.lon, weak_flow=0.5)
+    s = series_from_cells(rs, g.q, cells, rep)        # default weak_flow, deliberately
+    assert rep.n_snapped == 1 and rep.n_rescaled == 0
+
+
+def test_a_misspelled_threshold_is_an_error_not_a_silent_default():
+    with pytest.raises(TypeError):
+        match_on(grid_with_channel(), reach(), main_uplands=50.0)
