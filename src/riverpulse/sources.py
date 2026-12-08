@@ -442,13 +442,14 @@ class Bundle:
                 f"{len(self.dates)} days {self.dates[0]} to {self.dates[-1]})")
 
 
-def fetch(area: Area, year: int, size: tuple[int, int] = (1080, 1350), ss: int = 2,
+def fetch(area: Area, year: int, size: tuple[int, int] | None = None, ss: int = 2,
           margin: float = 0.08, fill: float | None = None, min_upland: float | None = None,
           months=None, system_version: str = "4_0", zoom: int = 8, progress=None) -> Bundle:
     """Everything needed to draw an area: discharge, river network and terrain.
 
     >>> b = riverpulse.fetch(riverpulse.area(country="Namibia"), 2025)
 
+    `size` defaults to a canvas chosen from the area's shape; pass one to override.
     Each input is cached, so a second call for the same area and year costs nothing.
     """
     from .frame import frame as make_frame

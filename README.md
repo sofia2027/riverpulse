@@ -24,7 +24,9 @@ rp.animate(p, "namibia.mp4", fps=30)
 
 Nothing above needs a projection, a frame size, a ribbon scale or a single coordinate.
 Those are derived from the area, which is the thing the eighteen hand-made versions each
-tuned by hand.
+tuned by hand. That includes the shape of the canvas: Switzerland is wider than it is
+tall and gets a square frame, South Africa gets a portrait one. Pass `size=(1620, 1080)`
+to `fetch()` if you would rather choose.
 
 ## Installing
 

@@ -23,6 +23,20 @@ import numpy as np
 from .area import Area
 
 SMALL_AREA_DEG = 3.0        # below this span a UTM zone beats a continental Albers
+
+# Canvases to choose from when the caller does not say. All even-sided, because H.264
+# cannot encode an odd dimension.
+CANVASES = ((1080, 1350), (1080, 1080), (1620, 1080), (1920, 1080),
+            (1080, 1620), (1080, 1920))
+DEFAULT_CANVAS = (1080, 1350)
+# Share of the canvas height the panel occupies, top and bottom. The map is fitted into
+# what is left, which is why a portrait frame is right for a squarish country rather than
+# wasteful: the empty band is where the title, legend, date and curve live. Keep in step
+# with layout.py's regions.
+PANEL_TOP, PANEL_BOTTOM = 0.16, 0.18
+# Another canvas has to beat the default by this much before it is worth departing from
+# the established look.
+CANVAS_MARGIN = 0.08
 RIBBON_FRACTION = 0.05      # the ribbon cap, as a fraction of frame height
 RIBBON_QUANTILE = 0.999     # quantile OF PER-REACH MAXIMA that just reaches the cap
 _MIN_Q = 1e-3
@@ -48,6 +62,56 @@ def _utm(bbox: tuple[float, float, float, float]) -> str:
     zone = int((lon + 180) // 6) + 1
     south = " +south" if lat < 0 else ""
     return f"+proj=utm +zone={zone}{south} +datum=WGS84 +units=m +no_defs"
+
+
+def _extent_km(area: Area, proj: str) -> tuple[float, float]:
+    """The area's width and height in kilometres, in a given projection."""
+    from pyproj import Transformer
+    fwd = Transformer.from_crs(4326, proj, always_xy=True)
+    ox, oy = fwd.transform(*_outline(area.bbox))
+    ox, oy = np.asarray(ox), np.asarray(oy)
+    return (ox.max() - ox.min()) / 1000.0, (oy.max() - oy.min()) / 1000.0
+
+
+def _map_fill(w_km: float, h_km: float, canvas: tuple[int, int], want: float) -> float:
+    """How much of the map box the area fills in its lesser direction, 0 to 1.
+
+    The larger direction always reaches `want` by construction, so the smaller one is
+    what distinguishes a well-matched canvas from a badly matched one.
+    """
+    cw, ch = canvas
+    map_h = ch * (1.0 - PANEL_TOP - PANEL_BOTTOM)
+    scale = min(cw * want / max(w_km, 1e-9), map_h * want / max(h_km, 1e-9))
+    return min(w_km * scale / cw, h_km * scale / map_h)
+
+
+def choose_canvas(area: Area, margin: float = 0.08) -> tuple[int, int]:
+    """Pick an output size that suits the area's own shape.
+
+    Switzerland is 348 by 219 km. In a 4:5 portrait canvas it fills 84% of the width and
+    42% of the height, so the country sits as a band across the middle. In a square one it
+    fills 80% of both. Every country the package was built from happened to be squarish or
+    taller than wide, which is why the portrait default went unquestioned.
+
+    The default is kept unless another canvas is clearly better, so the look of work
+    already done does not shift underneath it. Extreme shapes -- Chile is four times
+    taller than it is wide -- waste space in any sane video frame; pass `size` yourself.
+    """
+    want = 1.0 - 2.0 * margin
+    proj = _projection_for(area)
+    w_km, h_km = _extent_km(area, proj)
+    scored = sorted(((_map_fill(w_km, h_km, c, want), c) for c in CANVASES), reverse=True)
+    best_fill, best = scored[0]
+    default_fill = _map_fill(w_km, h_km, DEFAULT_CANVAS, want)
+    return best if best_fill - default_fill > CANVAS_MARGIN else DEFAULT_CANVAS
+
+
+def fill_fraction(area: Area, frame_obj) -> float:
+    """How much of the map box the area actually fills, for checking a canvas choice."""
+    w_km, h_km = _extent_km(area, frame_obj.proj)
+    map_h = frame_obj.h * (1.0 - PANEL_TOP - PANEL_BOTTOM)
+    return min(w_km / frame_obj.km_per_px / frame_obj.w,
+               h_km / frame_obj.km_per_px / map_h)
 
 
 def _outline(bbox: tuple[float, float, float, float], n: int = 200):
@@ -122,28 +186,36 @@ class Frame:
         return cap / math.sqrt(max(hi, _MIN_Q)), cap
 
 
-def frame(area: Area, size: tuple[int, int] = (1080, 1350), ss: int = 2,
+def _projection_for(area: Area) -> str:
+    w, s, e, n = area.bbox
+    if e <= w or (e - w) > 180.0:
+        raise NotImplementedError(
+            f"{area.name!r} appears to cross the antimeridian (longitude {w:.1f} to "
+            f"{e:.1f}), which riverpulse cannot frame yet; split it into two areas either "
+            "side of 180 degrees")
+    span_lon, span_lat = e - w, n - s
+    return _utm((w, s, e, n)) if max(span_lon, span_lat) < SMALL_AREA_DEG \
+        else _albers((w, s, e, n))
+
+
+def frame(area: Area, size: tuple[int, int] | None = None, ss: int = 2,
           margin: float = 0.08, fill: float | None = None) -> Frame:
     """Derive the projection and canvas placement for an area.
 
-    `margin` leaves that fraction of the frame clear on each side. `fill` overrides it
-    directly — the share of the constraining dimension the area should occupy — which is
-    how you reproduce the framing of an existing film.
+    `size` defaults to a canvas chosen from the area's own shape, so a landscape country
+    does not sit as a band in a portrait frame. Pass one to override. `margin` leaves that
+    fraction clear on each side; `fill` overrides it directly — the share of the
+    constraining dimension the area should occupy — which is how you reproduce the
+    framing of an existing film.
     """
+    if size is None:
+        size = choose_canvas(area, margin=margin)
     w, s, e, n = area.bbox
-    # A geometry that crosses the antimeridian has its bounds normalised by shapely, so it
-    # does not come back with east < west; it comes back spanning most of the globe. No
-    # contiguous area really spans more than half the world, so that is the signal.
-    if e <= w or (e - w) > 180.0:
-        raise NotImplementedError(
-            f"{area.name!r} appears to cross the antimeridian (longitude {w:.1f} to {e:.1f}), "
-            "which riverpulse cannot frame yet; split it into two areas either side of "
-            "180 degrees"
-        )
     if not 0.0 <= margin < 0.5:
         raise ValueError(f"margin must be in [0, 0.5), not {margin}")
-    span_lon, span_lat = e - w, n - s
-    proj = _utm((w, s, e, n)) if max(span_lon, span_lat) < SMALL_AREA_DEG else _albers((w, s, e, n))
+    # A geometry crossing the antimeridian has its bounds normalised by shapely, so it
+    # comes back spanning most of the globe rather than with east < west.
+    proj = _projection_for(area)
 
     from pyproj import Transformer
     fwd = Transformer.from_crs(4326, proj, always_xy=True)

@@ -7,7 +7,7 @@ from .area import Area, area
 from .auth import auth
 from .builders import Event, Label, Labels, Panel, cities, event, labels, panel, rivers
 from .citation import citation, citations
-from .frame import Frame, frame
+from .frame import CANVASES, Frame, choose_canvas, fill_fraction, frame
 from . import prepare as _prepare_mod
 from .prepare import Prepared, prepare
 from . import render
