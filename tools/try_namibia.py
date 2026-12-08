@@ -18,22 +18,27 @@ from riverpulse.prepare import prepare as do_prepare
 def _reference_project(name: str) -> pathlib.Path:
     """Find a sibling project, wherever this repo happens to be checked out.
 
-    The repo lives at <projects>/github/riverpulse, so the hand-built projects are two
-    levels up. Resolving it this way rather than from the home directory is what makes
-    these scripts run on Windows and on Linux without editing. RIVERPULSE_PROJECTS
-    overrides it.
+    Walk up from this file looking for a directory that contains one called `name`,
+    rather than counting levels: counting is how the previous version pointed at
+    <projects>/github/ instead of <projects>/ and only worked by falling through to a
+    hardcoded path. RIVERPULSE_PROJECTS overrides the search.
     """
     env = os.environ.get("RIVERPULSE_PROJECTS")
-    roots = [pathlib.Path(env)] if env else []
-    roots.append(pathlib.Path(__file__).resolve().parents[2])
-    roots.append(pathlib.Path.home() / "mnt" / "Programming_projects")
-    for root in roots:
-        candidate = root / name
+    if env:
+        candidate = pathlib.Path(env) / name
         if candidate.is_dir():
             return candidate
-    tried = "\n  ".join(str(r / name) for r in roots)
+        raise SystemExit(f"RIVERPULSE_PROJECTS is set, but {candidate} is not there")
+    here = pathlib.Path(__file__).resolve()
+    tried = []
+    for parent in here.parents:
+        candidate = parent / name
+        tried.append(candidate)
+        if candidate.is_dir():
+            return candidate
+    listed = "\n  ".join(str(t) for t in tried[:6])
     raise SystemExit(
-        f"cannot find the {name} project. Looked in:\n  {tried}\n"
+        f"cannot find the {name} project. Looked in:\n  {listed}\n"
         "Set RIVERPULSE_PROJECTS to the folder that holds it.")
 
 
