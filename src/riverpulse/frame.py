@@ -1,0 +1,153 @@
+"""Projection, frame layout and ribbon scale, derived from an Area.
+
+Every one of the eighteen hand-built projects hardcoded six constants: a PROJ string,
+KM_PER_PX, MAP_CX, MAP_CY, H_K and H_MAX. This module derives all six, which is what lets
+someone point the package at their own shapefile instead of tuning numbers by hand.
+
+The projection reproduces the hand-tuned values closely — within half a degree on all six
+reference projects. The frame fit and the ribbon scale do not, and cannot: across those
+same projects the area fills anywhere from 70% to 104% of the frame and the ribbon cap
+ranges from 2.8% to 7.0% of frame height. Those were aesthetic decisions rather than
+consequences of the geography, so here they are derived to sensible defaults and left
+overridable, through `fill=` and through explicit `h_k` / `h_max`.
+"""
+from __future__ import annotations
+
+import functools
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from .area import Area
+
+SMALL_AREA_DEG = 3.0        # below this span a UTM zone beats a continental Albers
+RIBBON_FRACTION = 0.05      # the ribbon cap, as a fraction of frame height
+RIBBON_QUANTILE = 0.995     # the discharge that just reaches the cap
+_MIN_Q = 1e-3
+
+
+def _albers(bbox: tuple[float, float, float, float]) -> str:
+    w, s, e, n = bbox
+    span = n - s
+    lat_1, lat_2 = s + span / 6.0, s + 5.0 * span / 6.0
+    # An Albers whose parallels are symmetric about the equator degenerates to a cylinder.
+    # The DRC (-13.6 to 5.5) lands close to that, so nudge both parallels off the symmetry.
+    if abs(lat_1 + lat_2) < 0.5:
+        lat_1 += 0.5
+        lat_2 += 0.5
+    return (f"+proj=aea +lat_1={lat_1:.4f} +lat_2={lat_2:.4f} "
+            f"+lat_0={(s + n) / 2:.4f} +lon_0={(w + e) / 2:.4f} "
+            "+datum=WGS84 +units=m +no_defs")
+
+
+def _utm(bbox: tuple[float, float, float, float]) -> str:
+    w, s, e, n = bbox
+    lon, lat = (w + e) / 2, (s + n) / 2
+    zone = int((lon + 180) // 6) + 1
+    south = " +south" if lat < 0 else ""
+    return f"+proj=utm +zone={zone}{south} +datum=WGS84 +units=m +no_defs"
+
+
+def _outline(bbox: tuple[float, float, float, float], n: int = 200):
+    """Points around the bbox, dense enough that curved parallels are captured."""
+    w, s, e, nn = bbox
+    lons, lats = np.linspace(w, e, n), np.linspace(s, nn, n)
+    x = np.concatenate([lons, np.full(n, e), lons[::-1], np.full(n, w)])
+    y = np.concatenate([np.full(n, s), lats, np.full(n, nn), lats[::-1]])
+    return x, y
+
+
+@dataclass(frozen=True)
+class Frame:
+    """Where the map sits on the canvas, and how tall its ribbons stand."""
+
+    proj: str
+    w: int
+    h: int
+    ss: int
+    km_per_px: float
+    cx: float
+    cy: float
+    area: Area | None = field(default=None, repr=False, compare=False)
+
+    @functools.cached_property
+    def _fwd(self):
+        from pyproj import Transformer
+        return Transformer.from_crs(4326, self.proj, always_xy=True)
+
+    @functools.cached_property
+    def _inv(self):
+        from pyproj import Transformer
+        return Transformer.from_crs(self.proj, 4326, always_xy=True)
+
+    def transformer(self, inverse: bool = False):
+        """lon/lat to projected metres, or the reverse."""
+        return self._inv if inverse else self._fwd
+
+    def to_px(self, x, y, ss: int | None = None):
+        """Projected metres to pixels, at `ss` times the final size."""
+        s = self.ss if ss is None else ss
+        return ((self.cx + np.asarray(x) / 1000.0 / self.km_per_px) * s,
+                (self.cy - np.asarray(y) / 1000.0 / self.km_per_px) * s)
+
+    def from_px(self, px, py, ss: int | None = None):
+        """Pixels back to projected metres."""
+        s = self.ss if ss is None else ss
+        return ((np.asarray(px) / s - self.cx) * self.km_per_px * 1000.0,
+                (self.cy - np.asarray(py) / s) * self.km_per_px * 1000.0)
+
+    def ribbon_scale(self, q, h_k: float | None = None,
+                     h_max: float | None = None) -> tuple[float, float]:
+        """(h_k, h_max) in final-size pixels, so that `min(h_k*sqrt(q), h_max)` reads well.
+
+        The cap is a fixed share of frame height and the 99.5th percentile of discharge is
+        what just reaches it, so one very large river cannot flatten everything else.
+        """
+        cap = float(h_max) if h_max is not None else max(round(RIBBON_FRACTION * self.h), 1.0)
+        if h_k is not None:
+            return float(h_k), cap
+        arr = np.asarray(q, dtype=float)
+        hi = float(np.quantile(arr, RIBBON_QUANTILE)) if arr.size else 0.0
+        return cap / math.sqrt(max(hi, _MIN_Q)), cap
+
+
+def frame(area: Area, size: tuple[int, int] = (1080, 1350), ss: int = 2,
+          margin: float = 0.08, fill: float | None = None) -> Frame:
+    """Derive the projection and canvas placement for an area.
+
+    `margin` leaves that fraction of the frame clear on each side. `fill` overrides it
+    directly — the share of the constraining dimension the area should occupy — which is
+    how you reproduce the framing of an existing film.
+    """
+    w, s, e, n = area.bbox
+    # A geometry that crosses the antimeridian has its bounds normalised by shapely, so it
+    # does not come back with east < west; it comes back spanning most of the globe. No
+    # contiguous area really spans more than half the world, so that is the signal.
+    if e <= w or (e - w) > 180.0:
+        raise NotImplementedError(
+            f"{area.name!r} appears to cross the antimeridian (longitude {w:.1f} to {e:.1f}), "
+            "which riverpulse cannot frame yet; split it into two areas either side of "
+            "180 degrees"
+        )
+    if not 0.0 <= margin < 0.5:
+        raise ValueError(f"margin must be in [0, 0.5), not {margin}")
+    span_lon, span_lat = e - w, n - s
+    proj = _utm((w, s, e, n)) if max(span_lon, span_lat) < SMALL_AREA_DEG else _albers((w, s, e, n))
+
+    from pyproj import Transformer
+    fwd = Transformer.from_crs(4326, proj, always_xy=True)
+    ox, oy = fwd.transform(*_outline((w, s, e, n)))
+    ox, oy = np.asarray(ox), np.asarray(oy)
+    width_km = (ox.max() - ox.min()) / 1000.0
+    height_km = (oy.max() - oy.min()) / 1000.0
+
+    want = fill if fill is not None else 1.0 - 2.0 * margin
+    W, H = int(size[0]), int(size[1])
+    km_per_px = max(width_km / W, height_km / H) / want
+
+    mid_x, mid_y = (ox.max() + ox.min()) / 2.0, (oy.max() + oy.min()) / 2.0
+    cx = W / 2.0 - mid_x / 1000.0 / km_per_px
+    cy = H / 2.0 + mid_y / 1000.0 / km_per_px
+    return Frame(proj=proj, w=W, h=H, ss=int(ss), km_per_px=km_per_px, cx=cx, cy=cy, area=area)
