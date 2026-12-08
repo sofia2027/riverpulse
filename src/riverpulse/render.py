@@ -290,3 +290,137 @@ def still(prepared, date, out=None, theme: Theme | None = None, labels=None, eve
         p.parent.mkdir(parents=True, exist_ok=True)
         frame_img.save(p)
     return frame_img
+
+
+# ---------------------------------------------------------------- animation
+
+FPS, PER_DAY, INTRO, OUTRO, CRF = 30, 2, 1.0, 2.5, 21
+
+
+def n_frames(n_days: int, fps: int = FPS, per_day: int = PER_DAY,
+             intro: float = INTRO, outro: float = OUTRO) -> int:
+    """How many frames a film of this many days comes to."""
+    return int(intro * fps) + int(n_days) * int(per_day) + int(outro * fps)
+
+
+def day_at(i: int, n_days: int, fps: int, per_day: int, intro: float) -> float:
+    """The (fractional) day a frame index lands on, held at each end for intro and outro."""
+    return float(np.clip((i - intro * fps) / per_day, 0, n_days - 1))
+
+
+def flows_at(prepared, t: float) -> np.ndarray:
+    """Discharge interpolated between two days, so the ribbons move rather than jump."""
+    n = prepared.q.shape[1]
+    k = int(min(max(t, 0.0), n - 2)) if n > 1 else 0
+    f = float(t) - k
+    if n == 1:
+        return prepared.q[:, 0]
+    return prepared.q[:, k] * (1.0 - f) + prepared.q[:, k + 1] * f
+
+
+def _frame_image(prepared, theme, day_f, base, h_k, h_max, lay, resolved_labels,
+                 resolved_panel, bound_events):
+    """One composed frame at a fractional day."""
+    from PIL import Image, ImageDraw
+
+    f = prepared.frame
+    day = int(round(day_f))
+    q = np.maximum(flows_at(prepared, day_f), 0.0)
+
+    height = np.minimum(h_k * np.sqrt(q), h_max) * f.ss
+    num = np.maximum(q + prepared.eps, 1e-3)
+    den = np.maximum(prepared.ref + prepared.eps, 1e-3)
+    cols = (theme.flow_colour(np.log10(num / den)) * 255).astype(np.uint8)
+
+    im = base.copy()
+    d = ImageDraw.Draw(im)
+    own = prepared.seg_owner
+    hh = height[own]
+    draw = hh >= MIN_RIBBON_PX * f.ss
+    for a, b, h, o in zip(prepared.seg_a[draw], prepared.seg_b[draw], hh[draw], own[draw]):
+        c = cols[o]
+        side = (int(c[0] * 0.78), int(c[1] * 0.78), int(c[2] * 0.78))
+        top = (min(255, int(c[0] * 1.12 + 10)), min(255, int(c[1] * 1.12 + 10)),
+               min(255, int(c[2] * 1.12 + 10)))
+        d.polygon([(a[0], a[1]), (b[0], b[1]), (b[0], b[1] - h), (a[0], a[1] - h)], fill=side)
+        d.line([(a[0], a[1] - h), (b[0], b[1] - h)], fill=top, width=f.ss)
+    if theme.post_ribbons is not None:
+        im = theme.post_ribbons(im)
+    im = im.resize((f.w, f.h), Image.LANCZOS).convert("RGBA")
+
+    ov = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    o = ImageDraw.Draw(ov)
+    _draw_labels(o, prepared, theme, lay, resolved_labels)
+    _draw_events(o, prepared, theme, lay, bound_events, prepared.dates[day])
+    _draw_panel(o, prepared, theme, lay, resolved_panel, day)
+    out = Image.alpha_composite(im, ov).convert("RGB")
+    return theme.post_frame(out) if theme.post_frame is not None else out
+
+
+def _ffmpeg() -> str:
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return "ffmpeg"
+
+
+def animate(prepared, out, fps: int = FPS, per_day: int = PER_DAY, intro: float = INTRO,
+            outro: float = OUTRO, crf: int = CRF, theme: Theme | None = None, labels=None,
+            events=None, panel=None, zoom: int = 8, h_k: float | None = None,
+            h_max: float | None = None, progress=None, keep_frames: bool = False):
+    """Draw every frame and encode the film.
+
+    Frames go to a cache keyed by the data and the options, and existing ones are reused,
+    so an interrupted render picks up where it stopped instead of starting again.
+    """
+    import subprocess
+
+    from .builders import labels as make_labels, panel as make_panel
+
+    f = prepared.frame
+    if f.w % 2 or f.h % 2:
+        raise ValueError(
+            f"H.264 needs even dimensions; this frame is {f.w}x{f.h}. "
+            "Choose an even size= when building the frame.")
+    n_days = prepared.q.shape[1]
+    if n_days < 2:
+        raise ValueError(f"an animation needs at least 2 days of data, this has {n_days}")
+
+    theme = theme or make_theme("paper")
+    lay = Layout(f)
+    hk, hm = f.ribbon_scale(prepared.q, h_k=h_k, h_max=h_max)
+    base = base_map(prepared, theme, zoom=zoom, progress=progress)
+
+    area = getattr(f, "area", None)
+    res_labels = (labels or make_labels()).resolve(area) if area is not None else Labels([], [])
+    res_panel = (panel or make_panel()).resolve(prepared)
+    bound = [e.bind(prepared) for e in (events or [])]
+
+    total = n_frames(n_days, fps, per_day, intro, outro)
+    key = hashlib.sha1(
+        f"{_base_key(prepared, theme, zoom)}|{fps}|{per_day}|{intro}|{outro}|{n_days}|"
+        f"{hk:.6f}|{hm:.3f}|{prepared.dates[0]}|{prepared.dates[-1]}".encode()).hexdigest()[:16]
+    frames = cache.subdir("frames") / key
+    frames.mkdir(parents=True, exist_ok=True)
+
+    with sources.report(f"rendering {total} frames", total=total, progress=progress) as r:
+        for i in range(total):
+            p = frames / f"f_{i:05d}.png"
+            if not p.exists():
+                img = _frame_image(prepared, theme, day_at(i, n_days, fps, per_day, intro),
+                                   base, hk, hm, lay, res_labels, res_panel, bound)
+                img.save(p)
+            r.update()
+
+    out = pathlib.Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([_ffmpeg(), "-y", "-loglevel", "error", "-framerate", str(fps),
+                    "-i", str(frames / "f_%05d.png"), "-vf", "format=yuv420p",
+                    "-c:v", "libx264", "-crf", str(crf), "-movflags", "+faststart",
+                    str(out)], check=True)
+    if not keep_frames:
+        for p in frames.glob("f_*.png"):
+            p.unlink()
+        frames.rmdir()
+    return out
