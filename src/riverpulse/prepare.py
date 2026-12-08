@@ -349,6 +349,12 @@ class Prepared:
         leaves = np.array([x == 0 or x not in here for x in nd])
         return leaves & (np.asarray(self.reaches["ENDORHEIC"].values) == 0)
 
+    @property
+    def sea_outlet(self) -> np.ndarray:
+        """The subset of outlets that end at the sea inside this area."""
+        return ((np.asarray(self.reaches["NEXT_DOWN"].values) == 0)
+                & (np.asarray(self.reaches["ENDORHEIC"].values) == 0))
+
     def colour_ratio(self, day: int) -> np.ndarray:
         """log10 of today's flow against the reach's own reference, with eps on both sides.
 

@@ -174,3 +174,39 @@ def test_save_and_load_keeps_every_match_counter(tmp_path):
 def test_a_bare_string_to_labels_is_a_clear_error():
     with pytest.raises(TypeError, match="list"):
         riverpulse.labels(cities="Windhoek").resolve(NA)
+
+
+def test_the_metric_label_says_leaving_the_area_when_rivers_leave_by_land():
+    p = prepared()
+    nd = np.asarray(p.reaches["NEXT_DOWN"].values).copy()
+    nd[0] = 999_999
+    p.reaches.loc[:, "NEXT_DOWN"] = nd
+    assert "LEAVING" in builders.panel().resolve(p).metric_label
+
+
+def test_the_metric_label_says_to_the_sea_when_every_outlet_is_a_sea_outlet():
+    p = prepared()
+    nd = np.asarray(p.reaches["NEXT_DOWN"].values).copy()
+    ids = set(np.asarray(p.reaches["HYRIV_ID"].values).tolist())
+    nd = np.array([0 if x not in ids else x for x in nd])
+    p.reaches.loc[:, "NEXT_DOWN"] = nd
+    assert "SEA" in builders.panel().resolve(p).metric_label
+
+
+@pytest.mark.parametrize("size", [(1080, 1350), (1920, 1350), (1080, 1080)])
+def test_panel_text_is_shrunk_to_fit_its_box(size):
+    """Panel strings vary with the area, the reference and the theme, so any fixed size
+    eventually overflows. The renderer shrinks instead."""
+    import riverpulse as rp
+    from riverpulse.layout import Layout
+    th = rp.theme("paper")
+    p = prepared()
+    lay = Layout(rp.frame(p.frame.area, size=size))
+    head, sub = render.legend_text(p)
+    box = lay.region("legend").w
+    for text, role in ((head, "caption"), (sub, "label")):
+        fitted = render.fit_size(th, text, lay.type_size(role), box)
+        assert th.font(fitted).getlength(text) <= box
+    footer = builders.panel().resolve(p).footer
+    fbox = lay.region("footer").w
+    assert th.font(render.fit_size(th, footer, lay.type_size("small"), fbox)).getlength(footer) <= fbox

@@ -228,7 +228,11 @@ class Panel:
                     f"{name!r} has no reach that ends at the sea, so metric='outlets' has "
                     "nothing to total. Use metric='reach' or 'auto'.")
             series = prepared.q[outlet].sum(0)
-            label = "DISCHARGE TO THE SEA"
+            # Only claim "to the sea" when every outlet really is one. South Africa's
+            # Limpopo, Komati and Pongola leave by land and reach the sea in Mozambique;
+            # they belong in the total, but the total is then not a coastal discharge.
+            all_at_sea = bool(np.array_equal(outlet, prepared.sea_outlet))
+            label = "DISCHARGE TO THE SEA" if all_at_sea else "DISCHARGE LEAVING THE AREA"
         elif kind == "reach":
             k = int(np.argmax(prepared.upland))
             series = prepared.q[k]

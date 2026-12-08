@@ -108,10 +108,10 @@ def legend_text(prepared) -> tuple[str, str]:
     """The legend's heading and its small print, built from what is actually drawn."""
     head = f"FLOW VS. {prepared.reference_label.upper()}"
     if prepared.eps:
-        sub = (f"Ribbon height = sqrt(discharge), one scale for every river. Ratio damped "
-               f"by {prepared.eps:g} m3/s, so a dry bed reads as usual.")
+        sub = (f"Height = sqrt(discharge), one scale throughout. Damped by "
+               f"{prepared.eps:g} m3/s.")
     else:
-        sub = "Ribbon height = sqrt(discharge), one scale for every river."
+        sub = "Height = sqrt(discharge), one scale throughout."
     return head, sub
 
 
@@ -189,6 +189,20 @@ def _ribbons(prepared, theme: Theme, day: int, base, h_k: float, h_max: float):
     return im.resize((f.w, f.h), Image.LANCZOS)
 
 
+def fit_size(theme: Theme, text: str, size: int, box_w: float, kind: str = "sans",
+             floor: int = 7) -> int:
+    """The largest size at or below `size` whose text fits `box_w`.
+
+    Panel strings change with the area, the reference statistic and the theme, so any
+    fixed size eventually overflows for somebody. Shrinking to fit is one line and makes
+    the whole class of bug go away.
+    """
+    size = int(size)
+    while size > floor and theme.font(size, kind).getlength(text) > box_w:
+        size -= 1
+    return size
+
+
 def _rgba(c, alpha=255):
     return (int(c[0] * 255), int(c[1] * 255), int(c[2] * 255), alpha)
 
@@ -201,7 +215,9 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
     paper_soft = _rgba(theme.paper, 200)
 
     b = lay.region("title")
-    o.text((b.x, b.y), resolved.title, font=theme.font(lay.type_size("title"), "serif"), fill=ink)
+    o.text((b.x, b.y), resolved.title,
+           font=theme.font(fit_size(theme, resolved.title, lay.type_size("title"), b.w, "serif"),
+                           "serif"), fill=ink)
     o.text((b.x + 4, b.y + lay.type_size("title") * 1.22), " ".join(resolved.subtitle),
            font=theme.font(lay.type_size("subtitle")), fill=muted)
     caption = resolved.caption_for(prepared.dates[day])
@@ -216,7 +232,8 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
     # behind the legend the way there is over the Atlantic on the South Africa map.
     o.rounded_rectangle([b.x - 10, b.y - cap_px * 2.1, b.x + b.w + 6,
                          b.y + 0.052 * lay.h], 8, fill=_rgba(theme.paper, 170))
-    o.text((b.x, b.y - cap_px * 1.7), head, font=theme.font(cap_px), fill=ink)
+    o.text((b.x, b.y - cap_px * 1.7), head,
+           font=theme.font(fit_size(theme, head, cap_px, b.w)), fill=ink)
     stops = np.asarray(theme.flow_stops, float)
     lw = int(b.w)
     vals = np.linspace(stops[0], stops[-1], max(lw, 2))
@@ -230,7 +247,8 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
         o.text((x, b.y + bar_h + 8), text, font=theme.font(lay.type_size("label")),
                fill=_rgba(theme.ink, 230), anchor="ma")
     o.text((b.x, b.y + bar_h + lay.type_size("label") * 2.3), legend_sub,
-           font=theme.font(lay.type_size("label")), fill=muted)
+           font=theme.font(fit_size(theme, legend_sub, lay.type_size("label"), b.w)),
+           fill=muted)
 
     b = lay.region("date")
     o.text((b.x, b.y), format_date(prepared.dates[day]),
@@ -267,7 +285,9 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
             o.text((b.x + frac * b.w, b.y + b.h + 4), text, font=sm, fill=muted, anchor="ma")
 
     b = lay.region("footer")
-    o.text((b.x, b.y), resolved.footer, font=theme.font(lay.type_size("small")), fill=muted)
+    o.text((b.x, b.y), resolved.footer,
+           font=theme.font(fit_size(theme, resolved.footer, lay.type_size("small"), b.w)),
+           fill=muted)
     if resolved.credit:
         b = lay.region("credit")
         o.text((b.x + b.w, b.y), resolved.credit, font=theme.font(lay.type_size("small")),
