@@ -229,3 +229,167 @@ def series_from_cells(reaches, q, cells, report: MatchReport,
     report.n_rescaled = int(rescale.sum())
     report.n_rescale_refused = int(refused.sum())
     return series
+
+
+# ---------------------------------------------------------------- the prepared dataset
+
+import json as _json          # noqa: E402
+import pathlib as _pathlib    # noqa: E402
+from dataclasses import field as _field   # noqa: E402
+
+EPS = 0.2       # m3/s added to both sides of the colour ratio
+
+
+def build_segments(reaches, frame_obj) -> dict:
+    """Reach geometry as 2-point pixel segments, ordered north to south.
+
+    Drawing back to front is what makes nearer ribbons overlap farther ones, and sorting
+    by the southernmost endpoint is how the reference projects get it.
+    """
+    rp = reaches.to_crs(frame_obj.proj)
+    tol = frame_obj.km_per_px * 1000.0 / frame_obj.ss * 0.8
+    a_list, b_list, owner = [], [], []
+    for k, geom in enumerate(rp.geometry.simplify(tol)):
+        if geom.is_empty:
+            continue
+        parts = list(geom.geoms) if geom.geom_type.startswith("Multi") else [geom]
+        for part in parts:
+            if part.geom_type != "LineString" or len(part.coords) < 2:
+                continue
+            xy = np.asarray(part.coords)[:, :2]
+            px, py = frame_obj.to_px(xy[:, 0], xy[:, 1])
+            pts = np.c_[px, py].astype(np.float32)
+            a_list.append(pts[:-1])
+            b_list.append(pts[1:])
+            owner.append(np.full(len(pts) - 1, k, dtype=np.int32))
+    if not a_list:
+        raise ValueError("no drawable river geometry after simplification")
+    seg_a = np.concatenate(a_list)
+    seg_b = np.concatenate(b_list)
+    seg_owner = np.concatenate(owner)
+    order = np.argsort(np.maximum(seg_a[:, 1], seg_b[:, 1]), kind="stable")
+    return {"seg_a": seg_a[order], "seg_b": seg_b[order], "seg_owner": seg_owner[order]}
+
+
+def _reference(q: np.ndarray, how) -> tuple[np.ndarray, str]:
+    """Per-reach value that today's flow is read against, and a label for the legend."""
+    # No floor here: a genuine zero is the whole point of an ephemeral river, and eps in
+    # colour_ratio is what keeps the ratio finite. Flooring the reference instead would
+    # make a dry bed read as slightly below normal rather than exactly normal.
+    if callable(how):
+        return np.maximum(np.asarray(how(q), float), 0.0), "a custom reference"
+    if how == "median":
+        return np.maximum(np.median(q, axis=1), 0.0), "the reach's own median for the year"
+    if how == "q95":
+        return (np.maximum(np.quantile(q, 0.95, axis=1), 0.0),
+                "the reach's own 95th percentile for the year")
+    raise ValueError(f"reference must be 'median', 'q95' or a callable, not {how!r}")
+
+
+@dataclass
+class Prepared:
+    """A river network with a discharge series per reach, ready to draw."""
+
+    q: np.ndarray
+    dates: list
+    reaches: object
+    frame: object
+    report: MatchReport
+    seg_a: np.ndarray
+    seg_b: np.ndarray
+    seg_owner: np.ndarray
+    reference: object = "median"
+    eps: float = EPS
+    system_version: str = "4_0"
+    ref: np.ndarray = _field(default=None, repr=False)
+    reference_label: str = _field(default="", repr=False)
+
+    def __post_init__(self):
+        if self.ref is None:
+            self.ref, self.reference_label = _reference(self.q, self.reference)
+
+    @property
+    def upland(self) -> np.ndarray:
+        return np.asarray(self.reaches["UPLAND_SKM"].values, float)
+
+    @property
+    def outlet(self) -> np.ndarray:
+        """Reaches that end at the sea rather than inland."""
+        return ((np.asarray(self.reaches["NEXT_DOWN"].values) == 0)
+                & (np.asarray(self.reaches["ENDORHEIC"].values) == 0))
+
+    def colour_ratio(self, day: int) -> np.ndarray:
+        """log10 of today's flow against the reach's own reference, with eps on both sides.
+
+        The epsilon is what lets an ephemeral river work on the same scale as a permanent
+        one: a bed whose median is zero reads as 'usual' when dry and lights up when it runs.
+        """
+        q = np.maximum(self.q[:, int(day)], 0.0)
+        num = np.maximum(q + self.eps, _FLOOR)
+        den = np.maximum(self.ref + self.eps, _FLOOR)
+        return np.log10(num / den)
+
+    def day_index(self, date: str) -> int:
+        try:
+            return self.dates.index(str(date))
+        except ValueError:
+            raise ValueError(
+                f"{date!r} is not in this dataset, which runs "
+                f"{self.dates[0]} to {self.dates[-1]}") from None
+
+    def save(self, path) -> _pathlib.Path:
+        p = _pathlib.Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            p, q=self.q, dates=np.array(self.dates), ref=self.ref,
+            seg_a=self.seg_a, seg_b=self.seg_b, seg_owner=self.seg_owner)
+        meta = {
+            "frame": {"proj": self.frame.proj, "w": self.frame.w, "h": self.frame.h,
+                      "ss": self.frame.ss, "km_per_px": self.frame.km_per_px,
+                      "cx": self.frame.cx, "cy": self.frame.cy},
+            "reference_label": self.reference_label, "eps": self.eps,
+            "system_version": self.system_version,
+            "report": {k: int(v) for k, v in vars(self.report).items()
+                       if isinstance(v, (int, np.integer))},
+        }
+        p.with_suffix(".json").write_text(_json.dumps(meta, indent=1), encoding="utf-8")
+        self.reaches.to_file(p.with_suffix(".gpkg"), driver="GPKG")
+        return p
+
+
+def load(path) -> Prepared:
+    """A Prepared saved earlier, with its frame and reference intact."""
+    import geopandas as gpd
+
+    from .frame import Frame
+
+    p = _pathlib.Path(path)
+    z = np.load(p, allow_pickle=False)
+    meta = _json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
+    fm = meta["frame"]
+    frame_obj = Frame(proj=fm["proj"], w=fm["w"], h=fm["h"], ss=fm["ss"],
+                      km_per_px=fm["km_per_px"], cx=fm["cx"], cy=fm["cy"])
+    r = meta["report"]
+    rep = MatchReport(n_reaches=r.get("n_reaches", 0), n_no_target=r.get("n_no_target", 0),
+                      n_snapped=r.get("n_snapped", 0), n_rescaled=r.get("n_rescaled", 0),
+                      n_dead=r.get("n_dead", 0))
+    out = Prepared(q=z["q"], dates=[str(d) for d in z["dates"]],
+                   reaches=gpd.read_file(p.with_suffix(".gpkg")), frame=frame_obj, report=rep,
+                   seg_a=z["seg_a"], seg_b=z["seg_b"], seg_owner=z["seg_owner"],
+                   eps=meta["eps"], ref=z["ref"], system_version=meta.get("system_version", "4_0"))
+    out.reference_label = meta["reference_label"]
+    return out
+
+
+def prepare(bundle, min_upland: float | None = None, reference="median", eps: float = EPS,
+            search: int = SEARCH, weak_flow: float = WEAK_FLOW,
+            main_upland: float = MAIN_UPLAND, progress=None) -> Prepared:
+    """Attach GloFAS discharge to every reach and lay the network out on the frame."""
+    cells, report = match_cells(bundle.reaches, bundle.q, bundle.lat, bundle.lon,
+                                search=search, weak_flow=weak_flow, main_upland=main_upland,
+                                proj=bundle.frame.proj)
+    series = series_from_cells(bundle.reaches, bundle.q, cells, report, weak_flow=weak_flow)
+    seg = build_segments(bundle.reaches, bundle.frame)
+    return Prepared(q=series, dates=list(bundle.dates), reaches=bundle.reaches,
+                    frame=bundle.frame, report=report, reference=reference, eps=eps,
+                    system_version=getattr(bundle, "system_version", "4_0"), **seg)

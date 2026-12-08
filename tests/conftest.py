@@ -211,3 +211,35 @@ def reach_at(lon, lat, dis_av=0.0, upland=1000.0, rid=1):
         [dict(HYRIV_ID=rid, NEXT_DOWN=0, MAIN_RIV=1, UPLAND_SKM=float(upland),
               DIS_AV_CMS=float(dis_av), LENGTH_KM=10.0, ENDORHEIC=0,
               geometry=LineString([(lon - 0.005, lat), (lon + 0.005, lat)]))], crs=4326)
+
+
+def fixture_reaches():
+    import geopandas as gpd
+    return gpd.read_file(f"zip://{HR_ZIP}!HydroRIVERS_v10_af_shp/HydroRIVERS_v10_af.shp")
+
+
+def prepared(q=None, reference="median", eps=0.2, n_days=365, size=(120, 150)):
+    """A Prepared built straight from synthetic parts, without fetching anything."""
+    from riverpulse.prepare import Prepared, build_segments
+    from riverpulse.prepare import MatchReport
+
+    rs = fixture_reaches()
+    f = riverpulse.frame(area_from_bbox((12.4, -23.6, 18.6, -21.0)), size=size, ss=1)
+    if q is None:
+        rng = np.random.default_rng(1)
+        q = rng.gamma(1.4, 3.0, (len(rs), n_days)).astype(np.float32)
+    q = np.asarray(q, dtype=np.float32)
+    rs = rs.iloc[:q.shape[0]].reset_index(drop=True)
+    dates = [str(d) for d in (np.datetime64("2025-01-01") +
+                              np.arange(q.shape[1]).astype("timedelta64[D]"))]
+    rep = MatchReport(n_reaches=len(rs), n_no_target=0, n_snapped=0, n_rescaled=0, n_dead=0)
+    seg = build_segments(rs, f)
+    return Prepared(q=q, dates=dates, reaches=rs, frame=f, report=rep,
+                    reference=reference, eps=eps, **seg)
+
+
+def prepared_with_one_flood_day(day=10, size=(120, 150)):
+    rs = fixture_reaches()
+    q = np.full((len(rs), 30), 0.5, dtype=np.float32)
+    q[:, day] = 400.0
+    return prepared(q=q, size=size)
