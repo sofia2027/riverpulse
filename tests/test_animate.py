@@ -91,3 +91,20 @@ def test_a_single_day_dataset_is_refused(tiles, tmp_path):
     p = prepared(q=np.ones((30, 1), dtype=np.float32), size=(96, 120))
     with pytest.raises(ValueError, match="day"):
         riverpulse.animate(p, tmp_path / "f.mp4", fps=10, per_day=1, zoom=4)
+
+
+def test_a_deadline_stops_cleanly_and_keeps_what_it_drew(tiles, tmp_path):
+    with pytest.raises(TimeoutError, match="continue"):
+        riverpulse.animate(tiny(), tmp_path / "i.mp4", fps=10, per_day=1, intro=0.0,
+                           outro=0.0, zoom=4, deadline=0.0)
+    riverpulse.animate(tiny(), tmp_path / "i.mp4", fps=10, per_day=1, intro=0.0,
+                       outro=0.0, zoom=4)
+    assert (tmp_path / "i.mp4").exists()
+
+
+def test_no_part_files_are_left_behind(tiles, tmp_path):
+    from riverpulse import cache
+    import pathlib as _p
+    riverpulse.animate(tiny(), tmp_path / "j.mp4", fps=10, per_day=1, intro=0.0,
+                       outro=0.0, zoom=4, keep_frames=True)
+    assert not list(_p.Path(cache.cache_dir(), "frames").rglob("*.part"))

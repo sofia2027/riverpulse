@@ -448,12 +448,18 @@ def _ffmpeg() -> str:
 def animate(prepared, out, fps: int = FPS, per_day: int = PER_DAY, intro: float = INTRO,
             outro: float = OUTRO, crf: int = CRF, theme: Theme | None = None, labels=None,
             events=None, panel=None, zoom: int = 8, h_k: float | None = None,
-            h_max: float | None = None, progress=None, keep_frames: bool = False):
+            h_max: float | None = None, progress=None, keep_frames: bool = False,
+            deadline: float | None = None):
     """Draw every frame and encode the film.
 
     Frames go to a cache keyed by the data and the options, and existing ones are reused,
     so an interrupted render picks up where it stopped instead of starting again.
+
+    `deadline` (seconds) stops after that long and raises TimeoutError, keeping the frames
+    drawn so far. That is for running a long film in bounded slices; call again to carry on.
     """
+    import time as _time
+    started = _time.monotonic()
     import subprocess
 
     from .builders import labels as make_labels, panel as make_panel
@@ -492,8 +498,17 @@ def animate(prepared, out, fps: int = FPS, per_day: int = PER_DAY, intro: float 
             if not p.exists():
                 img = _frame_image(prepared, theme, day_at(i, n_days, fps, per_day, intro),
                                    base, hk, hm, lay, res_labels, res_panel, bound)
-                img.save(p)
+                # write then rename: a long render interrupted part-way must not leave a
+                # truncated PNG that the resume counts as finished
+                tmp = p.with_suffix(".png.part")
+                img.save(tmp, "PNG")
+                tmp.replace(p)
             r.update()
+            if deadline is not None and _time.monotonic() - started > deadline:
+                done = sum(1 for _ in frames.glob("f_*.png"))
+                raise TimeoutError(
+                    f"stopped after {deadline:g}s with {done}/{total} frames drawn; "
+                    "call animate again with the same arguments to continue")
 
     out = pathlib.Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
