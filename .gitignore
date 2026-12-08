@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.DS_Store
+.idea/
+.vscode/
+
+# never commit data or renders
+*.nc
+*.zip
+*.bin
+*.tif
+*.mp4
+output/
+frames/
+.cache/
