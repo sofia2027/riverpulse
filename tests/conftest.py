@@ -57,3 +57,37 @@ def frame_of(size):
 @pytest.fixture
 def fixtures():
     return FIX
+
+
+def write_synthetic_glofas(path, start="2025-01-02", n_days=3, with_nan=False,
+                           var_name="avg_dis", bbox=(11.4, -29.3, 25.9, -16.4), step=0.05,
+                           name="synthetic.nc"):
+    """A small netCDF shaped like a GloFAS file. Contains no GloFAS data.
+
+    GloFAS dates its 24-hour means by the end of the window, so `valid_time` here starts a
+    day after the day the values describe, exactly as the real files do.
+    """
+    import xarray as xr
+
+    w, s, e, n = bbox
+    lat = np.arange(n, s, -step)
+    lon = np.arange(w, e, step)
+    rng = np.random.default_rng(0)
+    q = rng.gamma(1.5, 2.0, (n_days, lat.size, lon.size)).astype("float32")
+    if with_nan:
+        q[0, 0, 0] = np.nan
+    times = np.datetime64(start) + np.arange(n_days).astype("timedelta64[D]")
+    ds = xr.Dataset({var_name: (("valid_time", "latitude", "longitude"), q)},
+                    coords={"valid_time": times, "latitude": lat, "longitude": lon})
+    # Decide by suffix, not by is_dir(): the directory often does not exist yet, and an
+    # is_dir() check on a missing directory silently turns it into a file path.
+    out = pathlib.Path(path)
+    if out.suffix != ".nc":
+        out = out / name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ds.to_netcdf(out)
+    return out
+
+
+def write_synthetic_glofas_at(path, **kw):
+    return write_synthetic_glofas(pathlib.Path(path), **kw)
