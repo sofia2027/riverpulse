@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import functools
 import pathlib
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -63,6 +64,35 @@ def _continent_code(continent: str | None, lon: float) -> str:
     return _CONTINENT_CODES.get(continent or "", "af")
 
 
+def _mainland(geom, reach_deg: float = 5.0):
+    """Drop distant minor territories from a country outline.
+
+    Natural Earth gives France its overseas departments, Spain the Canaries, the USA
+    Alaska and Hawaii. Keeping them makes a frame spanning an ocean, or -- for the USA --
+    a bogus antimeridian error on a request that never mentioned the dateline.
+
+    The test is proximity, grown outwards from the largest part, not size: Guyane is 15%
+    of France and Alaska 21% of the lower 48, so a size threshold keeps exactly the things
+    that need dropping. Growing by neighbours keeps an archipelago whole, because each
+    island is close to the next even when the chain spans forty degrees.
+    """
+    from shapely.geometry import MultiPolygon
+
+    if geom.geom_type != "MultiPolygon":
+        return geom, []
+    parts = sorted(geom.geoms, key=lambda g: g.area, reverse=True)
+    kept, rest = [parts[0]], list(parts[1:])
+    grew = True
+    while grew and rest:
+        grew = False
+        for part in list(rest):
+            if any(part.distance(k) <= reach_deg for k in kept):
+                kept.append(part)
+                rest.remove(part)
+                grew = True
+    return (MultiPolygon(kept) if len(kept) > 1 else kept[0]), rest
+
+
 def _from_country(country: str) -> Area:
     g = _countries()
     want = country.strip().casefold()
@@ -70,7 +100,12 @@ def _from_country(country: str) -> Area:
         hit = g[g[col].str.casefold() == want]
         if len(hit):
             row = hit.iloc[0]
-            geom = row.geometry
+            geom, dropped = _mainland(row.geometry)
+            if dropped:
+                warnings.warn(
+                    f"{row['NAME']}: {len(dropped)} distant territor"
+                    f"{'y' if len(dropped) == 1 else 'ies'} left out of the frame. "
+                    "Pass the area as a file if you need them.", UserWarning, stacklevel=3)
             return Area(name=str(row["NAME"]), geometry=geom,
                         continent_code=_continent_code(row.get("CONTINENT"), geom.centroid.x))
     names = sorted(set(g["NAME"]) | set(g["NAME_LONG"]))

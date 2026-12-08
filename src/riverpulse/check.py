@@ -102,35 +102,68 @@ def drainage_comparison(prepared) -> list[dict]:
     return rows
 
 
-def report(prepared, zones: int = 6) -> str:
-    """Every diagnostic, as one block of text to read or paste into a note."""
-    lines = ["=" * 78, "MATCH QUALITY", "=" * 78, match_quality(prepared), "",
-             "=" * 78, "PEAK FLOW FROM HEADWATERS TO MOUTH", "=" * 78,
-             "Zones hold equal numbers of reaches, ordered by upstream catchment area.",
-             ""]
-    prof = peak_profile(prepared, zones=zones)
-    for z in prof:
-        lines.append(
-            f"  zone {z['zone']}  catchment {z['upland_min']:9,.0f} to {z['upland_max']:9,.0f} km2"
-            f"   peak {z['peak']:9,.1f} m3/s on {z['peak_date']}"
-            f"   typical reach flows {z['days_flowing']:4.0f}/{prepared.q.shape[1]} days")
-    lines.append("")
-    if loses_peak(prof):
-        top = int(np.argmax([z["peak"] for z in prof]))
-        fall = 1.0 - prof[-1]["peak"] / prof[top]["peak"]
-        lines.append(f"  >> the peak tops out in zone {top + 1} and is {fall:.0%} lower by the "
-                     "mouth: the model does take water out of the channel here")
-    else:
-        lines.append("  >> the peak is highest in the lowest zone: the model carries the flood "
-                     "all the way down, which a sand-bed river does not")
+def verdict(profile: list[dict], threshold: float = DECLINE_THRESHOLD) -> str:
+    """One sentence about what the profile shows, read off the profile rather than a flag."""
+    if len(profile) < 2:
+        return "too few reaches here to read a profile"
+    peaks = [p["peak"] for p in profile]
+    top = int(np.argmax(peaks))
+    if peaks[top] <= 0:
+        return "the model puts no flow in this basin at all"
+    fall = 1.0 - peaks[-1] / peaks[top]
+    if top == len(peaks) - 1:
+        return ("the peak is highest in the lowest zone: the model carries the flood all "
+                "the way down, which a sand-bed river does not")
+    if fall >= threshold:
+        return (f"the peak tops out in zone {top + 1} and is {fall:.0%} lower by the mouth: "
+                "the model does take water out of the channel here")
+    return (f"the peak tops out in zone {top + 1} but is only {fall:.0%} lower by the mouth, "
+            "which is too little to call transmission loss")
+
+
+def report(prepared, zones: int = 6, basins: int = 4) -> str:
+    """Every diagnostic, as one block of text to read or paste into a note.
+
+    The peak profile is reported per basin as well as for the area as a whole: pooling a
+    multi-basin country into one set of zones lets the largest basin speak for all of
+    them, which is how a careful reader gets a confident answer about the wrong river.
+    """
+    lines = ["=" * 78, "MATCH QUALITY", "=" * 78, match_quality(prepared), ""]
+
+    def _profile_block(title, prof):
+        block = ["=" * 78, title, "=" * 78,
+                 "Zones hold equal numbers of reaches, ordered by upstream catchment area.",
+                 ""]
+        for z in prof:
+            block.append(
+                f"  zone {z['zone']}  catchment {z['upland_min']:9,.0f} to "
+                f"{z['upland_max']:9,.0f} km2   peak {z['peak']:9,.1f} m3/s on "
+                f"{z['peak_date']}   typical reach flows {z['days_flowing']:4.0f}/"
+                f"{prepared.q.shape[1]} days")
+        block += ["", f"  >> {verdict(prof)}", ""]
+        return block
+
+    lines += _profile_block("PEAK FLOW FROM HEADWATERS TO MOUTH, WHOLE AREA",
+                            peak_profile(prepared, zones=zones))
+
     rows = drainage_comparison(prepared)
+    for r in rows[:basins]:
+        prof = peak_profile(prepared, zones=zones, basin=r["basin"])
+        if len(prof) >= 2:
+            lines += _profile_block(
+                f"BASIN {r['basin']}  ({r['upland']:,.0f} km2, {r['n_reaches']} reaches)", prof)
+
     if len(rows) > 1:
-        lines += ["", "=" * 78, "FLOW PER UNIT CATCHMENT, BY BASIN", "=" * 78,
-                  "  basin            catchment km2    best mean   per 10,000 km2", ""]
+        lines += ["=" * 78, "FLOW PER UNIT CATCHMENT, BY BASIN", "=" * 78,
+                  "  Neighbouring basins should be broadly comparable. One an order of "
+                  "magnitude below", "  the others is a question for the model's authors.",
+                  "", "  basin            catchment km2    best mean   per 10,000 km2", ""]
         for r in rows[:12]:
             flag = "  <-- far below its neighbours" if r["suspect"] else ""
             lines.append(f"  {str(r['basin'])[:14]:<14} {r['upland']:14,.0f} "
                          f"{r['best_mean']:12.3f} {r['per_10k_km2']:14.2f}{flag}")
-    lines += ["", "GloFAS is a 24-hour mean, so compare these with the daily-mean column of a "
-              "gauge record,", "never with an instantaneous peak."]
+
+    lines += ["", "GloFAS is a global model, not a measurement. Validate it against gauge "
+              "records for your", "own catchment before you rely on it, and compare these "
+              "with the daily-mean column of", "that record, never with an instantaneous peak."]
     return "\n".join(lines)

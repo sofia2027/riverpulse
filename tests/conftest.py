@@ -253,3 +253,25 @@ def stub_all_downloads(monkeypatch, tmp_path, bbox=(11.4, -29.3, 25.9, -16.4)):
     monkeypatch.setattr(sources, "_tile", fake_terrarium_tile)
     nc = write_synthetic_glofas(tmp_path, n_days=6, bbox=bbox, name="stub.nc")
     monkeypatch.setattr(sources, "glofas", lambda *a, **k: nc)
+
+
+MERC_R = 6378137.0
+
+
+def merc_y(lat):
+    return MERC_R * np.log(np.tan(np.pi / 4 + np.radians(lat) / 2))
+
+
+def gradient_tile(z, x, y):
+    """A tile whose elevation encodes its own global pixel row.
+
+    Terrarium rows are uniform in web-Mercator y, not in latitude. A constant-valued tile
+    cannot tell the two apart; this one can, so a georeferencing mistake shows up as an
+    elevation read at the wrong row.
+    """
+    rows = (y * 256 + np.arange(256)).astype(np.float64)
+    v = rows + 32768.0
+    t = np.zeros((256, 256, 3), dtype=np.uint8)
+    t[..., 0] = (v // 256).astype(np.uint8)[:, None]
+    t[..., 1] = (v % 256).astype(np.uint8)[:, None]
+    return t

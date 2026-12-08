@@ -72,3 +72,22 @@ def test_an_implausibly_low_basin_is_flagged():
 def test_report_runs_every_diagnostic():
     out = check.report(prepared())
     assert "MATCH QUALITY" in out and "PEAK" in out
+
+
+def test_the_verdict_describes_what_the_profile_actually_shows():
+    """The old wording said "highest in the lowest zone" whenever loses_peak was false,
+    including when the peak topped out in zone 4 and fell 10% -- false about the user's
+    own data, in the diagnostic whose whole point is honesty."""
+    out = check.report(_with_profile([1, 5, 100, 95, 90]), zones=5)
+    assert "highest in the lowest zone" not in out
+    assert "zone 3" in out or "zone 4" in out
+
+
+def test_the_report_covers_each_basin_separately():
+    p = prepared()
+    main = np.asarray(p.reaches["MAIN_RIV"].values).copy()
+    main[: len(main) // 2] = 777
+    p.reaches.loc[:, "MAIN_RIV"] = main
+    out = check.report(p)
+    assert out.count("PEAK FLOW") >= 1
+    assert "777" in out

@@ -27,6 +27,18 @@ from dataclasses import dataclass
 
 import numpy as np
 
+
+def _clean(q) -> np.ndarray:
+    """float32 with no NaNs, copying only when something actually needs changing.
+
+    read_glofas already cleans, and for a continental window each extra nan_to_num is
+    another ~850 MB copy of the same array.
+    """
+    a = np.asarray(q)
+    if a.dtype == np.float32 and not np.isnan(a).any():
+        return a
+    return np.nan_to_num(a.astype(np.float32, copy=False), nan=0.0, posinf=0.0, neginf=0.0)
+
 WEAK_FLOW = 0.05        # m3/s: below this, HydroRIVERS' mean is not a usable target
 MAIN_UPLAND = 1000.0    # km2: at or above this, a reach is a main channel
 SEARCH = 2              # cells either side of the midpoint
@@ -104,7 +116,7 @@ def match_cells(reaches, q, lat, lon, search: int = SEARCH, weak_flow: float = W
     two cells away; the plausibility cap is scale-free because it is calibrated from the
     reaches in this very dataset that do have a usable mean.
     """
-    q = np.nan_to_num(np.asarray(q, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    q = _clean(q)
     lat = np.asarray(lat, float)
     lon = np.asarray(lon, float)
     n_lat, n_lon = len(lat), len(lon)
@@ -214,7 +226,7 @@ def series_from_cells(reaches, q, cells, report: MatchReport,
     so it is left alone and counted. Snapped reaches are never rescaled, which is read from
     the report rather than re-derived, so the two calls cannot disagree about weak_flow.
     """
-    q = np.nan_to_num(np.asarray(q, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    q = _clean(q)
     series = q.reshape(len(q), -1)[:, cells].T.astype(np.float32).copy()
     dis = np.asarray(reaches["DIS_AV_CMS"].values, float)
     dis = np.where(np.isfinite(dis), dis, 0.0)
@@ -281,9 +293,19 @@ def _reference(q: np.ndarray, how) -> tuple[np.ndarray, str]:
     if how == "median":
         return np.maximum(np.median(q, axis=1), 0.0), "the reach's own median for the year"
     if how == "q95":
+        # In hydrology Q95 is a LOW-flow index: the discharge exceeded 95% of the time.
+        # What this computes is the opposite, a high-flow value, so the name is a trap.
+        import warnings
+        warnings.warn(
+            "reference='q95' computes the 95th percentile of daily flow, a HIGH-flow "
+            "value. In hydrology Q95 is the flow exceeded 95% of the time, which is a "
+            "low-flow index. Use reference='p95' to say what you mean.",
+            UserWarning, stacklevel=3)
+        how = "p95"
+    if how == "p95":
         return (np.maximum(np.quantile(q, 0.95, axis=1), 0.0),
-                "the reach's own 95th percentile for the year")
-    raise ValueError(f"reference must be 'median', 'q95' or a callable, not {how!r}")
+                "the reach's own 95th percentile of daily flow")
+    raise ValueError(f"reference must be 'median', 'p95' or a callable, not {how!r}")
 
 
 @dataclass
@@ -301,6 +323,7 @@ class Prepared:
     reference: object = "median"
     eps: float = EPS
     system_version: str = "4_0"
+    year: int | None = None
     ref: np.ndarray = _field(default=None, repr=False)
     reference_label: str = _field(default="", repr=False)
 
@@ -314,9 +337,17 @@ class Prepared:
 
     @property
     def outlet(self) -> np.ndarray:
-        """Reaches that end at the sea rather than inland."""
-        return ((np.asarray(self.reaches["NEXT_DOWN"].values) == 0)
-                & (np.asarray(self.reaches["ENDORHEIC"].values) == 0))
+        """Reaches by which water leaves the area.
+
+        NEXT_DOWN == 0 is a true sea outlet, but the network is clipped to the area while
+        NEXT_DOWN is global, so a river flowing on into a neighbouring country has a
+        downstream id that is simply not present. Counting only the first kind would omit
+        the Rhine from Germany and part of the Orange from South Africa.
+        """
+        nd = np.asarray(self.reaches["NEXT_DOWN"].values)
+        here = set(np.asarray(self.reaches["HYRIV_ID"].values).tolist())
+        leaves = np.array([x == 0 or x not in here for x in nd])
+        return leaves & (np.asarray(self.reaches["ENDORHEIC"].values) == 0)
 
     def colour_ratio(self, day: int) -> np.ndarray:
         """log10 of today's flow against the reach's own reference, with eps on both sides.
@@ -343,14 +374,18 @@ class Prepared:
         np.savez_compressed(
             p, q=self.q, dates=np.array(self.dates), ref=self.ref,
             seg_a=self.seg_a, seg_b=self.seg_b, seg_owner=self.seg_owner)
+        area = getattr(self.frame, "area", None)
         meta = {
             "frame": {"proj": self.frame.proj, "w": self.frame.w, "h": self.frame.h,
                       "ss": self.frame.ss, "km_per_px": self.frame.km_per_px,
                       "cx": self.frame.cx, "cy": self.frame.cy},
+            "area": None if area is None else {
+                "name": area.name, "continent_code": area.continent_code,
+                "wkt": area.geometry.wkt},
             "reference_label": self.reference_label, "eps": self.eps,
-            "system_version": self.system_version,
+            "system_version": self.system_version, "year": self.year,
             "report": {k: int(v) for k, v in vars(self.report).items()
-                       if isinstance(v, (int, np.integer))},
+                       if isinstance(v, (int, np.integer, bool))},
         }
         p.with_suffix(".json").write_text(_json.dumps(meta, indent=1), encoding="utf-8")
         self.reaches.to_file(p.with_suffix(".gpkg"), driver="GPKG")
@@ -366,17 +401,25 @@ def load(path) -> Prepared:
     p = _pathlib.Path(path)
     z = np.load(p, allow_pickle=False)
     meta = _json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
+    from .area import Area
+
     fm = meta["frame"]
+    area_obj = None
+    if meta.get("area"):
+        from shapely import wkt as _wkt
+        area_obj = Area(name=meta["area"]["name"], geometry=_wkt.loads(meta["area"]["wkt"]),
+                        continent_code=meta["area"]["continent_code"])
     frame_obj = Frame(proj=fm["proj"], w=fm["w"], h=fm["h"], ss=fm["ss"],
-                      km_per_px=fm["km_per_px"], cx=fm["cx"], cy=fm["cy"])
-    r = meta["report"]
-    rep = MatchReport(n_reaches=r.get("n_reaches", 0), n_no_target=r.get("n_no_target", 0),
-                      n_snapped=r.get("n_snapped", 0), n_rescaled=r.get("n_rescaled", 0),
-                      n_dead=r.get("n_dead", 0))
+                      km_per_px=fm["km_per_px"], cx=fm["cx"], cy=fm["cy"], area=area_obj)
+    r = dict(meta["report"])
+    rep = MatchReport(**{k: r.get(k, 0) for k in
+                         ("n_reaches", "n_no_target", "n_snapped", "n_rescaled", "n_dead",
+                          "n_snap_rejected", "n_rescale_refused")})
     out = Prepared(q=z["q"], dates=[str(d) for d in z["dates"]],
                    reaches=gpd.read_file(p.with_suffix(".gpkg")), frame=frame_obj, report=rep,
                    seg_a=z["seg_a"], seg_b=z["seg_b"], seg_owner=z["seg_owner"],
-                   eps=meta["eps"], ref=z["ref"], system_version=meta.get("system_version", "4_0"))
+                   eps=meta["eps"], ref=z["ref"], system_version=meta.get("system_version", "4_0"),
+                   year=meta.get("year"))
     out.reference_label = meta["reference_label"]
     return out
 
@@ -384,12 +427,29 @@ def load(path) -> Prepared:
 def prepare(bundle, min_upland: float | None = None, reference="median", eps: float = EPS,
             search: int = SEARCH, weak_flow: float = WEAK_FLOW,
             main_upland: float = MAIN_UPLAND, progress=None) -> Prepared:
-    """Attach GloFAS discharge to every reach and lay the network out on the frame."""
-    cells, report = match_cells(bundle.reaches, bundle.q, bundle.lat, bundle.lon,
+    """Attach GloFAS discharge to every reach and lay the network out on the frame.
+
+    `min_upland` drops reaches below that catchment size. It is a second, tighter filter
+    on top of whatever `fetch()` already applied, so the same downloaded network can be
+    drawn at several densities without fetching again.
+    """
+    # Never filter the caller's bundle in place: prepare(b, min_upland=1000) followed by
+    # prepare(b, min_upland=100) would then draw from the already-thinned network and
+    # quietly return the denser request at the sparser density.
+    reaches = bundle.reaches
+    if min_upland is not None:
+        keep = np.asarray(reaches["UPLAND_SKM"].values, float) >= float(min_upland)
+        if not keep.any():
+            raise ValueError(
+                f"no reach has at least {min_upland:g} km2 upstream; the largest here is "
+                f"{float(reaches['UPLAND_SKM'].max()):,.0f} km2")
+        reaches = reaches[keep].reset_index(drop=True)
+    cells, report = match_cells(reaches, bundle.q, bundle.lat, bundle.lon,
                                 search=search, weak_flow=weak_flow, main_upland=main_upland,
                                 proj=bundle.frame.proj)
-    series = series_from_cells(bundle.reaches, bundle.q, cells, report, weak_flow=weak_flow)
-    seg = build_segments(bundle.reaches, bundle.frame)
-    return Prepared(q=series, dates=list(bundle.dates), reaches=bundle.reaches,
+    series = series_from_cells(reaches, bundle.q, cells, report, weak_flow=weak_flow)
+    seg = build_segments(reaches, bundle.frame)
+    return Prepared(q=series, dates=list(bundle.dates), reaches=reaches,
                     frame=bundle.frame, report=report, reference=reference, eps=eps,
-                    system_version=getattr(bundle, "system_version", "4_0"), **seg)
+                    system_version=getattr(bundle, "system_version", "4_0"),
+                    year=getattr(bundle, "year", None), **seg)

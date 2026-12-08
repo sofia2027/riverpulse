@@ -119,6 +119,11 @@ class Labels:
 
     def resolve(self, area, top_cities: int = 8, top_rivers: int = 6) -> "Labels":
         """Fill in whatever was left to the package. `False` means 'none, deliberately'."""
+        for field_name, value in (("cities", self.cities), ("rivers", self.rivers)):
+            if isinstance(value, str):
+                raise TypeError(
+                    f"labels({field_name}=...) takes a list, not a single string; "
+                    f"use [{value!r}]")
         c = [] if self.cities is False else (
             cities(area, top_cities) if self.cities is None
             else cities(area, names=list(self.cities)))
@@ -230,14 +235,19 @@ class Panel:
             label = "THE LARGEST RIVER IN FRAME"
         else:
             raise ValueError(f"metric must be 'auto', 'outlets' or 'reach', not {self.metric!r}")
+        major = str(prepared.system_version).split("_")[0]
         footer = self.footer or (
-            f"Discharge: GloFAS v4 reanalysis, system version {prepared.system_version} "
-            "(Copernicus EMS, ECMWF) - Rivers: HydroRIVERS (HydroSHEDS) - "
-            "Terrain: Mapzen / AWS Terrain Tiles")
+            f"Discharge: GloFAS v{major} reanalysis, system version "
+            f"{prepared.system_version} (Copernicus EMS, ECMWF) - "
+            "Rivers: HydroRIVERS (HydroSHEDS) - Terrain: Mapzen / AWS Terrain Tiles")
         return ResolvedPanel(
             caption=self.caption,
             title=self.title or f"{name}'s River Pulse",
-            subtitle=self.subtitle or f"EVERY RIVER, EVERY DAY OF {prepared.dates[0][:4]}",
+            # the year asked for, not dates[0]: GloFAS labels each 24-hour mean with the
+            # end of its window, so the first date is 31 December of the year before
+            subtitle=self.subtitle or (
+                f"EVERY RIVER, EVERY DAY OF "
+                f"{getattr(prepared, 'year', None) or prepared.dates[-1][:4]}"),
             metric_kind=kind, metric_label=label, series=np.asarray(series),
             curve=self.curve, credit=self.credit or "", footer=footer)
 

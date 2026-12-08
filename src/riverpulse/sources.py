@@ -20,6 +20,7 @@ from .area import Area
 from .progress import report
 
 FIRST_YEAR = 1979           # GloFAS-ERA5 reanalysis starts here
+REQUEST_PAD_DEG = 0.15      # ~3 cells, so reaches on the edge still have a cell to match
 VARIABLE = "average_river_discharge_in_the_last_24_hours"
 DATASET = "cems-glofas-historical"
 
@@ -41,7 +42,11 @@ def glofas_request(area: Area, year: int, months=None, system_version: str = "4_
             "Earlier floods can only be compared against gauge records."
         )
     months = list(range(1, 13)) if months is None else [int(m) for m in months]
+    # Pad the window: CDS returns the cells whose centres fall inside it, so an unpadded
+    # request leaves reaches within a couple of kilometres of the edge with no cell, and
+    # match_cells then refuses the very grid fetch() just chose.
     w, s, e, n = area.bbox
+    w, s, e, n = w - REQUEST_PAD_DEG, s - REQUEST_PAD_DEG, e + REQUEST_PAD_DEG, n + REQUEST_PAD_DEG
     return {
         "system_version": [f"version_{system_version}"],
         "hydrological_model": ["lisflood"],
@@ -55,6 +60,21 @@ def glofas_request(area: Area, year: int, months=None, system_version: str = "4_
         "download_format": "unarchived",
         "area": [n, w, s, e],
     }
+
+
+def _glofas_target(area: Area, year: int, months, system_version: str) -> pathlib.Path:
+    """Cache path for one request.
+
+    Keyed on the window and the months, not just the area's name. Two different areas can
+    share a name -- a country and a basin file both called "namibia" -- and a cheap
+    two-month trial run must not be served back as if it were the whole year.
+    """
+    import hashlib
+    w, s, e, n = (round(v, 3) for v in area.bbox)
+    ms = "all" if months is None else ",".join(str(int(m)) for m in sorted(months))
+    sig = f"{w}|{s}|{e}|{n}|{int(year)}|{ms}|{system_version}|{VARIABLE}"
+    digest = hashlib.sha1(sig.encode()).hexdigest()[:12]
+    return cache.subdir("glofas") / f"{_slug(area.name)}_{int(year)}_{digest}.nc"
 
 
 def _retrieve(request: dict, target: pathlib.Path) -> None:
@@ -71,7 +91,7 @@ def glofas(area: Area, year: int, months=None, system_version: str = "4_0",
            progress=None) -> pathlib.Path:
     """The GloFAS file for this area and year, downloading it only if it is not cached."""
     request = glofas_request(area, year, months=months, system_version=system_version)
-    target = cache.subdir("glofas") / f"{_slug(area.name)}_{int(year)}_{system_version}.nc"
+    target = _glofas_target(area, year, months, system_version)
     if target.exists():
         return target
     with report(f"GloFAS {year} (the queue can be slow)", total=1, progress=progress) as r:
@@ -99,6 +119,16 @@ def read_glofas(path) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
         lon = ds["longitude"].values
         tname = "valid_time" if "valid_time" in ds.coords else "time"
         shifted = (ds[tname].values - np.timedelta64(1, "D")).astype("datetime64[D]")
+    # A partial or gappy download silently compresses time in the animation, because
+    # frames are mapped onto the index rather than onto the calendar.
+    if len(shifted) > 1:
+        step = np.diff(shifted).astype("timedelta64[D]").astype(int)
+        bad = np.nonzero(step != 1)[0]
+        if len(bad):
+            where = ", ".join(f"{shifted[i]} -> {shifted[i + 1]}" for i in bad[:4])
+            raise ValueError(
+                f"{pathlib.Path(path).name} has a gap in its dates ({where}). The download "
+                "is incomplete, or the year is not fully in the consolidated product yet.")
     return q, lat, lon, [str(d) for d in shifted]
 
 
@@ -242,34 +272,33 @@ def terrain(frame_obj, zoom: int = 8, progress=None) -> pathlib.Path:
                     t[..., 0] * 256.0 + t[..., 1] + t[..., 2] / 256.0 - 32768.0)
                 r.update()
 
-    nt = 2 ** zoom
-
-    def _lon(tx):
-        return tx / nt * 360.0 - 180.0
-
-    def _lat(ty):
-        return np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * ty / nt))))
-
-    bounds = (_lon(x0), _lat(y1 + 1), _lon(x1 + 1), _lat(y0))
+    bounds = _tile_bounds(zoom, x0, y0, nx, ny)
     tr = from_bounds(*bounds, dem.shape[1], dem.shape[0])
     with rasterio.open(target, "w", driver="GTiff", height=dem.shape[0], width=dem.shape[1],
-                       count=1, dtype="int16", crs="EPSG:4326", transform=tr,
+                       count=1, dtype="int16", crs="EPSG:3857", transform=tr,
                        compress="deflate") as dst:
         dst.write(dem, 1)
     return target
 
 
+MERC_R = 6378137.0          # web-Mercator sphere radius
+MERC_HALF = np.pi * MERC_R
+
+
 def _tile_bounds(z: int, x0: int, y0: int, nx: int, ny: int):
-    """Geographic bounds of a block of web-mercator tiles."""
+    """Bounds of a block of tiles, in web-Mercator metres (EPSG:3857).
+
+    Tile rows are uniform in Mercator y, not in latitude, so the stitched raster has to be
+    written in 3857. Declaring it 4326 and handing from_bounds the geographic corners
+    stretches the relief: 49 km of misplacement across South Africa, 232 km across the
+    lower 48, with no error raised.
+    """
     n = 2 ** z
-
-    def lon(tx):
-        return tx / n * 360.0 - 180.0
-
-    def lat(ty):
-        return float(np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * ty / n)))))
-
-    return lon(x0), lat(y0 + ny), lon(x0 + nx), lat(y0)
+    west = x0 / n * 2 * MERC_HALF - MERC_HALF
+    east = (x0 + nx) / n * 2 * MERC_HALF - MERC_HALF
+    north = MERC_HALF - y0 / n * 2 * MERC_HALF
+    south = MERC_HALF - (y0 + ny) / n * 2 * MERC_HALF
+    return west, south, east, north
 
 
 def import_legacy_terrain(frame_obj, bin_path, zoom: int = 8) -> pathlib.Path:
@@ -291,7 +320,7 @@ def import_legacy_terrain(frame_obj, bin_path, zoom: int = 8) -> pathlib.Path:
     target = _terrain_target(frame_obj, zoom)
     tr = from_bounds(*bounds, dem.shape[1], dem.shape[0])
     with rasterio.open(target, "w", driver="GTiff", height=dem.shape[0], width=dem.shape[1],
-                       count=1, dtype="int16", crs="EPSG:4326", transform=tr,
+                       count=1, dtype="int16", crs="EPSG:3857", transform=tr,
                        compress="deflate") as dst:
         dst.write(dem, 1)
     return target
@@ -320,16 +349,21 @@ def terrain_px(frame_obj, zoom: int = 8, progress=None) -> np.ndarray:
     with rasterio.open(path) as src:
         dem = src.read(1).astype(np.float32)
         tr = src.transform
+        crs = src.crs
+    from pyproj import Transformer
+
     hh, ww = frame_obj.h * frame_obj.ss, frame_obj.w * frame_obj.ss
     out = np.zeros((hh, ww), np.float32)
-    inv = frame_obj.transformer(inverse=True)
+    # straight from the frame's own projection into the raster's, so no latitude/Mercator
+    # confusion can creep back in between the two
+    to_raster = Transformer.from_crs(frame_obj.proj, crs, always_xy=True)
     for r0 in range(0, hh, 400):
         r1 = min(r0 + 400, hh)
         py, px = np.mgrid[r0:r1, 0:ww].astype(np.float64) + 0.5
         x, y = frame_obj.from_px(px, py)
-        lon, lat = inv.transform(x, y)
-        col = (lon - tr.c) / tr.a
-        row = (lat - tr.f) / tr.e
+        mx, my = to_raster.transform(x, y)
+        col = (mx - tr.c) / tr.a
+        row = (my - tr.f) / tr.e
         out[r0:r1] = map_coordinates(dem, [row - 0.5, col - 0.5], order=1, mode="nearest")
     return out
 
@@ -350,6 +384,9 @@ class Bundle:
         self.dates = dates
         self.terrain_path = terrain_path
         self.system_version = system_version
+        # the calendar year asked for. GloFAS labels each 24-hour mean with the end of its
+        # window, so dates[0] is 31 December of the year before and cannot caption the film.
+        self.year = None
 
     def __repr__(self) -> str:
         return (f"Bundle({self.area.name!r}, {len(self.reaches)} reaches, "
@@ -372,4 +409,6 @@ def fetch(area: Area, year: int, size: tuple[int, int] = (1080, 1350), ss: int =
     nc = glofas(area, year, months=months, system_version=system_version, progress=progress)
     q, lat, lon, dates = read_glofas(nc)
     tif = terrain(f, zoom=zoom, progress=progress)
-    return Bundle(area, f, reaches, q, lat, lon, dates, tif, system_version)
+    b = Bundle(area, f, reaches, q, lat, lon, dates, tif, system_version)
+    b.year = int(year)
+    return b

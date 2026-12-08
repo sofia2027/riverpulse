@@ -108,15 +108,17 @@ class Frame:
         cap = float(h_max) if h_max is not None else max(round(RIBBON_FRACTION * self.h), 1.0)
         if h_k is not None:
             return float(h_k), cap
-        arr = np.asarray(q, dtype=float)
+        arr = np.asarray(q)
         if arr.size == 0:
             return cap / math.sqrt(_MIN_Q), cap
         # Take the quantile over each reach's own maximum, not over every reach-day. A
         # network is mostly small streams sitting near zero, so a quantile over all
         # reach-days lands far below the big rivers and makes every ribbon far too tall.
         # On South Africa this gives h_k 1.04 against the hand-tuned 1.0.
+        # reduce first, then upcast: np.asarray(q, dtype=float) on the full
+        # (reaches x days) series is a third full-size copy of the discharge cube
         per_reach_max = arr.max(axis=1) if arr.ndim == 2 else arr
-        hi = float(np.quantile(per_reach_max, RIBBON_QUANTILE))
+        hi = float(np.quantile(np.asarray(per_reach_max, dtype=float), RIBBON_QUANTILE))
         return cap / math.sqrt(max(hi, _MIN_Q)), cap
 
 

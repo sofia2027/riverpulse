@@ -63,7 +63,8 @@ def test_read_falls_back_to_the_only_three_d_variable(tmp_path):
 
 def test_fetch_skips_a_file_already_in_the_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "cache_dir", lambda: tmp_path)
-    target = tmp_path / "glofas" / "namibia_2025_4_0.nc"
+    # the name is hashed on the window and the months, so ask the package where it would put it
+    target = sources._glofas_target(NA, 2025, None, "4_0")
     write_synthetic_glofas_at(target)
     called = []
     monkeypatch.setattr(sources, "_retrieve", lambda *a, **k: called.append(1))

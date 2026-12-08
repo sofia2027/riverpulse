@@ -25,9 +25,9 @@ def test_eps_zero_reproduces_the_plain_median_scale():
     assert p.colour_ratio(5)[0] == pytest.approx(1.0, abs=1e-6)
 
 
-def test_q95_reference_is_available():
+def test_the_high_percentile_reference_is_available():
     vals = np.arange(365.0, dtype=np.float32)[None, :]
-    p = prepared(q=vals, reference="q95")
+    p = prepared(q=vals, reference="p95")
     assert p.ref[0] == pytest.approx(float(np.quantile(vals, 0.95)), rel=1e-5)
 
 
@@ -38,12 +38,12 @@ def test_a_callable_reference_is_accepted():
 
 
 def test_an_unknown_reference_name_is_refused():
-    with pytest.raises(ValueError, match="q95"):
+    with pytest.raises(ValueError, match="p95"):
         prepared(reference="mean")
 
 
 def test_an_all_dry_network_still_produces_finite_ratios():
-    p = prepared(q=np.zeros((20, 365)), reference="q95")
+    p = prepared(q=np.zeros((20, 365)), reference="p95")
     assert np.isfinite(p.colour_ratio(0)).all()
 
 
@@ -83,4 +83,4 @@ def test_save_and_load_round_trip(tmp_path):
 
 def test_the_reference_basis_is_reported_for_the_legend():
     assert "median" in prepared(reference="median").reference_label.lower()
-    assert "95" in prepared(reference="q95").reference_label
+    assert "95" in prepared(reference="p95").reference_label

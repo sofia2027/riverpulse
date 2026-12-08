@@ -87,8 +87,10 @@ mean is snapped to the model's own channel, while a genuinely small wadi is left
 
 The colour scale also assumes nothing about permanence. Flow is read against the reach's
 own median plus a small epsilon, so a dry bed reads as *usual* when dry and lights up when
-it runs, and an ephemeral river stays comparable with a permanent one. `reference="q95"`
-is available if you would rather see dry channels drawn as dry.
+it runs, and an ephemeral river stays comparable with a permanent one. `reference="p95"` references the colour to the reach's own 95th percentile of daily flow
+instead, if you would rather see dry channels drawn as dry. Note that is a *high*-flow
+value: in hydrology Q95 conventionally means the flow exceeded 95% of the time, which is
+the opposite, so the name here is `p95` and `q95` warns.
 
 ## Limitations
 
@@ -102,9 +104,15 @@ Please read these before publishing anything made with this package.
   with a recorded peak.
 - **No transmission loss.** The routing has no channel-bed infiltration, so a flood sent
   down a sand river never soaks away. Measured across Namibia's seven ephemeral coastal
-  basins, not one showed a declining flood peak. `rp.check.report(p)` will tell you what
-  the model does in your area.
+  basins, not one showed a declining flood peak. `rp.check.report(p)` reports the peak
+  profile for your area and for each of its largest basins separately, and says what it
+  actually sees rather than reaching for a verdict.
 - **The reanalysis starts in 1979.** Earlier events are unavailable.
+- **A film of year Y runs 31 December Y-1 to 30 December Y.** GloFAS labels each 24-hour
+  mean with the end of its window, so the values dated 1 January describe 31 December.
+  Shifting them back is correct and is what gives the one-day offset at each end; asking
+  for the last day of the year would mean downloading the next year too. Pass
+  `months=[...]` if you need a specific window.
 - **System version 4_0 is pinned** so results stay comparable between runs. GloFAS v5.0
   exists and has not been tested here; `rp.fetch(..., system_version="5_0")` to try it.
 

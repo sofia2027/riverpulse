@@ -53,12 +53,66 @@ def _area_mask(frame) -> np.ndarray:
                               transform=_affine(frame), fill=0, dtype="uint8").astype(bool)
 
 
+def _theme_sig(theme: Theme) -> str:
+    """Everything about a theme that reaches the canvas.
+
+    Keying on theme.name alone meant theme("paper", paper="#E8D9BC") shared a cached base
+    map with the unmodified paper theme, so an override silently did nothing.
+    """
+    import dataclasses
+    bits = []
+    for f in dataclasses.fields(theme):
+        v = getattr(theme, f.name)
+        if callable(v):
+            v = f"hook:{getattr(v, '__qualname__', repr(v))}:{id(v)}"
+        bits.append(f"{f.name}={v}")
+    return "|".join(bits)
+
+
 def _base_key(prepared, theme: Theme, zoom: int) -> str:
     f = prepared.frame
-    sig = f"{f.proj}|{f.w}|{f.h}|{f.ss}|{f.km_per_px:.6f}|{f.cx:.3f}|{f.cy:.3f}|{theme.name}|{zoom}"
+    sig = (f"{f.proj}|{f.w}|{f.h}|{f.ss}|{f.km_per_px:.6f}|{f.cx:.3f}|{f.cy:.3f}|"
+           f"{zoom}|{_theme_sig(theme)}")
     if getattr(f, "area", None) is not None:
         sig += "|" + f.area.name
     return hashlib.sha1(sig.encode()).hexdigest()[:16]
+
+
+def content_key(prepared, theme: Theme, labels, panel, events) -> str:
+    """A digest of everything drawn on top of the map.
+
+    Without this a second animate() with a new title or new labels reuses the cached
+    frames and silently produces the old film -- or, after an interrupted run, a film with
+    the old labels in its first half and the new ones in its second.
+    """
+    bits = [_theme_sig(theme), prepared.reference_label, f"{prepared.eps}"]
+    for group in (labels.cities or [], labels.rivers or []):
+        bits += [f"{l.name}@{l.lon:.4f},{l.lat:.4f}" for l in group]
+    bits += [str(panel.title), str(panel.subtitle), str(panel.metric_kind),
+             str(panel.metric_label), str(panel.credit), str(panel.footer),
+             str(panel.curve), repr(panel.caption)]
+    bits += [f"{e.start}|{e.end}|{e.at}|{e.text}" for e in events]
+    return hashlib.sha1("||".join(bits).encode()).hexdigest()[:16]
+
+
+def day_shown(day_f: float) -> int:
+    """The whole day a fractional frame belongs to.
+
+    Plain round() is banker's rounding, so at two frames a day the date and the headline
+    number held for three frames on even days and one on odd, while the ribbons glided.
+    """
+    return int(np.floor(day_f))
+
+
+def legend_text(prepared) -> tuple[str, str]:
+    """The legend's heading and its small print, built from what is actually drawn."""
+    head = f"FLOW VS. {prepared.reference_label.upper()}"
+    if prepared.eps:
+        sub = (f"Ribbon height = sqrt(discharge), one scale for every river. Ratio damped "
+               f"by {prepared.eps:g} m3/s, so a dry bed reads as usual.")
+    else:
+        sub = "Ribbon height = sqrt(discharge), one scale for every river."
+    return head, sub
 
 
 def base_map(prepared, theme: Theme | None = None, zoom: int = 8, progress=None):
@@ -72,19 +126,26 @@ def base_map(prepared, theme: Theme | None = None, zoom: int = 8, progress=None)
     if cached.exists():
         img = np.load(cached)
     else:
-        z = sources.terrain_px(f, zoom=zoom, progress=progress)
+        # float32 throughout: at 2160x2700 with ss=2 the canvas is 23 Mpx, and in float64
+        # the intermediates alone come to two or three gigabytes for a single still.
+        z = sources.terrain_px(f, zoom=zoom, progress=progress).astype(np.float32)
         m = _area_mask(f)
-        cell = f.km_per_px * 1000.0 / f.ss
+        cell = np.float32(f.km_per_px * 1000.0 / f.ss)
         zs = gaussian_filter(z, 0.7)
         gy, gx = np.gradient(zs * theme.relief_exag, cell)
         az, el = np.radians(theme.sun_az), np.radians(theme.sun_el)
         slope = np.arctan(np.hypot(gx, gy))
         aspect = np.arctan2(-gx, gy)
         shade = (np.sin(el) * np.cos(slope)
-                 + np.cos(el) * np.sin(slope) * np.cos(az - aspect))
-        t = np.clip(z / theme.elev_top, 0, 1)[..., None]
-        land = np.asarray(theme.land_low) * (1 - t) + np.asarray(theme.land_high) * t
-        col = land * (theme.shade_lo + theme.shade_hi * np.clip(shade, 0, 1))[..., None]
+                 + np.cos(el) * np.sin(slope) * np.cos(az - aspect)).astype(np.float32)
+        del slope, aspect, gx, gy, zs
+        t = np.clip(z / np.float32(theme.elev_top), 0, 1)[..., None]
+        lo = np.asarray(theme.land_low, np.float32)
+        hi = np.asarray(theme.land_high, np.float32)
+        col = lo * (1 - t) + hi * t
+        np.multiply(col, (np.float32(theme.shade_lo)
+                          + np.float32(theme.shade_hi) * np.clip(shade, 0, 1)
+                          ).astype(np.float32)[..., None], out=col)
         out = np.broadcast_to(np.asarray(theme.paper, np.float32), col.shape).copy()
         if theme.shadow > 0:
             sh = gaussian_filter(nd_shift(m.astype(np.float32), (10 * f.ss, 8 * f.ss), order=0),
@@ -150,8 +211,7 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
 
     b = lay.region("legend")
     cap_px = lay.type_size("caption")
-    basis = "95TH PERCENTILE" if "95" in prepared.reference_label else "MEDIAN"
-    head = f"FLOW VS. THE RIVER'S OWN {basis}"
+    head, legend_sub = legend_text(prepared)
     # A soft backing, because on an arbitrary area there is no guarantee of clear sky
     # behind the legend the way there is over the Atlantic on the South Africa map.
     o.rounded_rectangle([b.x - 10, b.y - cap_px * 2.1, b.x + b.w + 6,
@@ -169,8 +229,7 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
         o.line([(x, b.y + bar_h), (x, b.y + bar_h + 5)], fill=_rgba(theme.ink, 200))
         o.text((x, b.y + bar_h + 8), text, font=theme.font(lay.type_size("label")),
                fill=_rgba(theme.ink, 230), anchor="ma")
-    o.text((b.x, b.y + bar_h + lay.type_size("label") * 2.3),
-           "Ribbon height = sqrt(discharge), one scale for every river",
+    o.text((b.x, b.y + bar_h + lay.type_size("label") * 2.3), legend_sub,
            font=theme.font(lay.type_size("label")), fill=muted)
 
     b = lay.region("date")
@@ -324,7 +383,7 @@ def _frame_image(prepared, theme, day_f, base, h_k, h_max, lay, resolved_labels,
     from PIL import Image, ImageDraw
 
     f = prepared.frame
-    day = int(round(day_f))
+    day = day_shown(day_f)
     q = np.maximum(flows_at(prepared, day_f), 0.0)
 
     height = np.minimum(h_k * np.sqrt(q), h_max) * f.ss
@@ -400,7 +459,9 @@ def animate(prepared, out, fps: int = FPS, per_day: int = PER_DAY, intro: float 
     total = n_frames(n_days, fps, per_day, intro, outro)
     key = hashlib.sha1(
         f"{_base_key(prepared, theme, zoom)}|{fps}|{per_day}|{intro}|{outro}|{n_days}|"
-        f"{hk:.6f}|{hm:.3f}|{prepared.dates[0]}|{prepared.dates[-1]}".encode()).hexdigest()[:16]
+        f"{hk:.6f}|{hm:.3f}|{prepared.dates[0]}|{prepared.dates[-1]}|"
+        f"{content_key(prepared, theme, res_labels, res_panel, bound)}".encode()
+    ).hexdigest()[:16]
     frames = cache.subdir("frames") / key
     frames.mkdir(parents=True, exist_ok=True)
 

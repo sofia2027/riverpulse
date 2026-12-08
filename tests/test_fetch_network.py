@@ -107,3 +107,26 @@ def test_a_legacy_bin_can_be_imported_into_the_cache(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(sources, "_tile", lambda *a: calls.append(1))
     assert sources.terrain(f, zoom=4) == out and not calls
+
+
+def test_terrain_is_georeferenced_in_mercator_not_in_latitude(monkeypatch, tmp_path):
+    """Regression: terrarium rows are uniform in Mercator y, not in latitude.
+
+    Writing the stitched DEM as EPSG:4326 with from_bounds declares the rows uniform in
+    latitude and stretches the relief: measured 49 km of misplacement over South Africa
+    and 232 km over the lower 48.
+    """
+    from conftest import gradient_tile, merc_y
+    monkeypatch.setattr(sources, "_tile", gradient_tile)
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    zoom = 5
+    f = riverpulse.frame(area_from_bbox((12.0, -30.0, 26.0, -17.0)), size=(120, 150), ss=1)
+    z = sources.terrain_px(f, zoom=zoom)
+
+    n = 2 ** zoom * 256
+    inv = f.transformer(inverse=True)
+    for py in (20, 75, 130):
+        x, y = f.from_px(60.0, float(py))
+        lon, lat = inv.transform(x, y)
+        expected = (0.5 - merc_y(lat) / (2 * np.pi * 6378137.0)) * n
+        assert abs(float(z[py, 60]) - expected) < 2.0, (py, lat, z[py, 60], expected)
