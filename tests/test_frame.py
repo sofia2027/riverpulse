@@ -36,12 +36,17 @@ def test_derived_projection_matches_the_hand_tuned_one(key):
 
 
 @pytest.mark.parametrize("key", list(REF))
-def test_the_whole_area_fits_inside_the_frame_with_the_margin(key):
-    f = riverpulse.frame(area_from_bbox(REF[key][0]), margin=0.08)
+def test_the_whole_area_fits_inside_the_map_box_with_the_margin(key):
+    """The map box is the canvas minus the bands the panel occupies, so the area is
+    fitted and centred there rather than across the whole frame."""
+    from riverpulse.frame import PANEL_BOTTOM, PANEL_TOP
+    f = riverpulse.frame(area_from_bbox(REF[key][0]), size=(1080, 1350), margin=0.08)
     px, py = corners_in_px(f, REF[key][0])
+    map_h = f.h * (1.0 - PANEL_TOP - PANEL_BOTTOM)
+    top = PANEL_TOP * f.h
     assert px.min() >= -0.5 and px.max() <= f.w + 0.5
-    assert py.min() >= -0.5 and py.max() <= f.h + 0.5
-    used = max((px.max() - px.min()) / f.w, (py.max() - py.min()) / f.h)
+    assert py.min() >= top - 0.5 and py.max() <= top + map_h + 0.5
+    used = max((px.max() - px.min()) / f.w, (py.max() - py.min()) / map_h)
     assert 0.80 <= used <= 0.92
 
 

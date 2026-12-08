@@ -226,9 +226,15 @@ def frame(area: Area, size: tuple[int, int] | None = None, ss: int = 2,
 
     want = fill if fill is not None else 1.0 - 2.0 * margin
     W, H = int(size[0]), int(size[1])
-    km_per_px = max(width_km / W, height_km / H) / want
+    # Fit into the map box -- the canvas minus the bands the panel occupies -- and centre
+    # the area there. Fitting the whole canvas instead lets the map run under the title
+    # on a wide frame, and makes the canvas chooser and the fit disagree about how much
+    # of a frame an area really uses.
+    map_h = H * (1.0 - PANEL_TOP - PANEL_BOTTOM)
+    km_per_px = max(width_km / W, height_km / map_h) / want
 
     mid_x, mid_y = (ox.max() + ox.min()) / 2.0, (oy.max() + oy.min()) / 2.0
+    map_centre_y = PANEL_TOP * H + map_h / 2.0
     cx = W / 2.0 - mid_x / 1000.0 / km_per_px
-    cy = H / 2.0 + mid_y / 1000.0 / km_per_px
+    cy = map_centre_y + mid_y / 1000.0 / km_per_px
     return Frame(proj=proj, w=W, h=H, ss=int(ss), km_per_px=km_per_px, cx=cx, cy=cy, area=area)
