@@ -1,0 +1,97 @@
+"""Task 6: the river network, the terrain, and the public fetch()."""
+import numpy as np
+import pytest
+import rasterio
+
+import riverpulse
+from riverpulse import sources
+from conftest import (HR_ZIP, area_from_bbox, fake_terrarium_tile, small_frame,
+                      write_legacy_terrain_bin, write_synthetic_glofas)
+
+NA = area_from_bbox((12.4, -23.6, 18.6, -21.0), name="Namibia")
+
+
+@pytest.fixture
+def local_rivers(monkeypatch):
+    monkeypatch.setattr(sources, "_hydrorivers_zip", lambda code, progress=None: HR_ZIP)
+
+
+def test_default_min_upland_scales_with_area():
+    small = sources.default_min_upland(area_from_bbox((27.9, -26.3, 28.2, -26.1)))
+    big = sources.default_min_upland(area_from_bbox((-125, 24.5, -66.5, 49.5)))
+    assert small < big
+    assert 10 <= small and big <= 2000
+
+
+def test_hydrorivers_reads_a_bbox_out_of_a_zip(local_rivers):
+    r = sources.hydrorivers(NA, min_upland=100)
+    assert {"HYRIV_ID", "NEXT_DOWN", "UPLAND_SKM", "DIS_AV_CMS",
+            "LENGTH_KM", "MAIN_RIV", "ENDORHEIC"} <= set(r.columns)
+    assert (r.UPLAND_SKM >= 100).all()
+    assert len(r) > 10
+
+
+def test_hydrorivers_applies_the_min_upland_filter(local_rivers):
+    assert len(sources.hydrorivers(NA, min_upland=5000)) < len(sources.hydrorivers(NA, min_upland=100))
+
+
+def test_hydrorivers_on_an_area_with_no_reaches_raises_helpfully(local_rivers):
+    with pytest.raises(ValueError, match="min_upland"):
+        sources.hydrorivers(area_from_bbox((0.0, 0.0, 0.01, 0.01)), min_upland=100)
+
+
+def test_hydrorivers_refuses_an_area_above_the_reach_ceiling(local_rivers, monkeypatch):
+    monkeypatch.setattr(sources, "REACH_CEILING", 5)
+    with pytest.raises(ValueError, match="min_upland"):
+        sources.hydrorivers(NA, min_upland=1)
+
+
+def test_terrain_writes_a_georeferenced_geotiff(monkeypatch, tmp_path):
+    monkeypatch.setattr(sources, "_tile", fake_terrarium_tile)
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    p = sources.terrain(small_frame(), zoom=4)
+    with rasterio.open(p) as src:
+        assert src.crs is not None and src.count == 1 and src.dtypes[0] == "int16"
+
+
+def test_terrain_decodes_the_terrarium_encoding(monkeypatch, tmp_path):
+    monkeypatch.setattr(sources, "_tile", lambda z, x, y: fake_terrarium_tile(z, x, y, 1234.0))
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    z = sources.terrain_px(small_frame(), zoom=4)
+    assert pytest.approx(1234.0, abs=2.0) == float(np.median(z))
+
+
+def test_terrain_px_matches_the_frame_raster_shape(monkeypatch, tmp_path):
+    monkeypatch.setattr(sources, "_tile", fake_terrarium_tile)
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    f = small_frame()
+    assert sources.terrain_px(f, zoom=4).shape == (f.h * f.ss, f.w * f.ss)
+
+
+def test_terrain_is_cached_and_not_refetched(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(sources, "_tile", lambda z, x, y: (calls.append(1), fake_terrarium_tile(z, x, y))[1])
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    f = small_frame()
+    sources.terrain(f, zoom=4)
+    first = len(calls)
+    sources.terrain(f, zoom=4)
+    assert len(calls) == first
+
+
+def test_an_existing_legacy_bin_is_still_readable(tmp_path):
+    p = write_legacy_terrain_bin(tmp_path)
+    dem = sources.read_terrain(p)
+    assert dem.ndim == 2
+    assert pytest.approx(1000.0, abs=1.0) == float(np.median(dem))
+
+
+def test_fetch_is_the_single_public_entry_point(local_rivers, monkeypatch, tmp_path):
+    monkeypatch.setattr(sources, "_tile", fake_terrarium_tile)
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    nc = write_synthetic_glofas(tmp_path, n_days=4, bbox=(12.4, -23.6, 18.6, -21.0))
+    monkeypatch.setattr(sources, "glofas", lambda *a, **k: nc)
+    b = riverpulse.fetch(NA, 2025, size=(120, 150), ss=1, zoom=4)
+    assert b.frame.proj and len(b.reaches) > 0 and b.q.ndim == 3
+    assert len(b.dates) == b.q.shape[0]
+    assert b.area.name == "Namibia"

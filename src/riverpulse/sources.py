@@ -100,3 +100,229 @@ def read_glofas(path) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
         tname = "valid_time" if "valid_time" in ds.coords else "time"
         shifted = (ds[tname].values - np.timedelta64(1, "D")).astype("datetime64[D]")
     return q, lat, lon, [str(d) for d in shifted]
+
+
+# ---------------------------------------------------------------- river network
+
+HYDRORIVERS_URL = "https://data.hydrosheds.org/file/HydroRIVERS/HydroRIVERS_v10_{code}_shp.zip"
+REACH_CEILING = 80_000      # above this a frame is unreadable and the renderer crawls
+_UPLAND_COLS = ("HYRIV_ID", "NEXT_DOWN", "MAIN_RIV", "UPLAND_SKM",
+                "DIS_AV_CMS", "LENGTH_KM", "ENDORHEIC")
+
+
+def default_min_upland(area: Area) -> float:
+    """A sensible smallest catchment to draw, scaled to how much ground the map covers.
+
+    The hand-built projects vary this by a factor of 33 -- 30 km2 for South Africa, 1,000
+    for the USA -- because a continental map drawn down to 30 km2 is a grey smear. This
+    interpolates on the log of the area and clips to the range those projects used.
+    """
+    w, s, e, n = area.bbox
+    km2 = max(abs(e - w) * abs(n - s) * 111.32 * 110.6, 1.0)
+    lo_km2, hi_km2 = 1e3, 1e7
+    lo_up, hi_up = 10.0, 1000.0
+    t = (np.log10(km2) - np.log10(lo_km2)) / (np.log10(hi_km2) - np.log10(lo_km2))
+    return float(np.clip(lo_up * (hi_up / lo_up) ** np.clip(t, 0.0, 1.0), lo_up, 2000.0))
+
+
+def _hydrorivers_zip(code: str, progress=None) -> pathlib.Path:
+    """The HydroRIVERS archive for a continent, downloaded once (about 108 MB)."""
+    import requests
+
+    target = cache.subdir("hydrorivers") / f"HydroRIVERS_v10_{code}_shp.zip"
+    if target.exists():
+        return target
+    url = HYDRORIVERS_URL.format(code=code)
+    with requests.get(url, stream=True, timeout=600) as resp:
+        resp.raise_for_status()
+        total = int(resp.headers.get("content-length", 0)) // (1 << 20) or None
+        with report(f"HydroRIVERS {code} (~108 MB, once)", total=total, progress=progress) as r:
+            tmp = target.with_suffix(".part")
+            with open(tmp, "wb") as fh:
+                for chunk in resp.iter_content(1 << 20):
+                    fh.write(chunk)
+                    r.update()
+            tmp.replace(target)
+    return target
+
+
+def hydrorivers(area: Area, min_upland: float | None = None, progress=None):
+    """The reaches inside an area, as a GeoDataFrame in EPSG:4326."""
+    import geopandas as gpd
+
+    code = area.continent_code
+    min_upland = default_min_upland(area) if min_upland is None else float(min_upland)
+    zip_path = _hydrorivers_zip(code, progress=progress)
+    inner = f"HydroRIVERS_v10_{code}_shp/HydroRIVERS_v10_{code}.shp"
+    r = gpd.read_file(f"zip://{zip_path}!{inner}", bbox=area.bbox)
+    r = r[r.UPLAND_SKM >= min_upland]
+    if len(r):
+        r = r[r.intersects(area.geometry)].copy()
+        r["geometry"] = r.geometry.intersection(area.geometry)
+        r = r[~r.geometry.is_empty]
+    if not len(r):
+        raise ValueError(
+            f"no river reaches of at least {min_upland:g} km2 in {area.name!r}. "
+            "Lower min_upland, or check the area covers a drainage network."
+        )
+    if len(r) > REACH_CEILING:
+        raise ValueError(
+            f"{len(r):,} reaches in {area.name!r} is above riverpulse's ceiling of "
+            f"{REACH_CEILING:,}; the frame would be unreadable and the render very slow. "
+            f"Raise min_upland (currently {min_upland:g} km2) or use a smaller area."
+        )
+    missing = [c for c in _UPLAND_COLS if c not in r.columns]
+    if missing:
+        raise ValueError(f"HydroRIVERS file is missing columns {missing}")
+    return r.reset_index(drop=True)
+
+
+# ---------------------------------------------------------------- terrain
+
+TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+
+
+def _tile(z: int, x: int, y: int) -> np.ndarray:
+    """One terrarium tile as an RGB array. Replaced in tests; a network call."""
+    import io
+
+    import requests
+    from PIL import Image
+
+    resp = requests.get(TILE_URL.format(z=z, x=x, y=y), timeout=60)
+    resp.raise_for_status()
+    return np.asarray(Image.open(io.BytesIO(resp.content)).convert("RGB"))
+
+
+def _tile_xy(lon: float, lat: float, z: int) -> tuple[int, int]:
+    n = 2 ** z
+    la = np.radians(lat)
+    x = int((lon + 180.0) / 360.0 * n)
+    y = int((1.0 - np.log(np.tan(la) + 1.0 / np.cos(la)) / np.pi) / 2.0 * n)
+    return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
+
+
+def terrain(frame_obj, zoom: int = 8, progress=None) -> pathlib.Path:
+    """Elevation over the frame's area, as a cached GeoTIFF in WGS84.
+
+    The hand-built projects stitched terrarium tiles into a custom .bin with a 256-byte
+    JSON header. A GeoTIFF carries its own CRS and bounds and opens in QGIS, which is
+    worth more than the handful of bytes it costs; read_terrain still accepts the old form.
+    """
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    area_obj = frame_obj.area
+    w, s, e, n = area_obj.bbox
+    pad = 0.15 * max(e - w, n - s)
+    w, s, e, n = w - pad, s - pad, e + pad, n + pad
+    key = f"{w:.3f}_{s:.3f}_{e:.3f}_{n:.3f}_z{zoom}".replace("-", "m")
+    target = cache.subdir("terrain") / f"terrain_{key}.tif"
+    if target.exists():
+        return target
+
+    x0, y0 = _tile_xy(w, n, zoom)
+    x1, y1 = _tile_xy(e, s, zoom)
+    nx, ny = x1 - x0 + 1, y1 - y0 + 1
+    dem = np.zeros((ny * 256, nx * 256), np.int16)
+    with report(f"terrain z{zoom} ({nx * ny} tiles)", total=nx * ny, progress=progress) as r:
+        for j in range(ny):
+            for i in range(nx):
+                t = _tile(zoom, x0 + i, y0 + j).astype(np.float64)
+                dem[j * 256:(j + 1) * 256, i * 256:(i + 1) * 256] = np.round(
+                    t[..., 0] * 256.0 + t[..., 1] + t[..., 2] / 256.0 - 32768.0)
+                r.update()
+
+    nt = 2 ** zoom
+
+    def _lon(tx):
+        return tx / nt * 360.0 - 180.0
+
+    def _lat(ty):
+        return np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * ty / nt))))
+
+    bounds = (_lon(x0), _lat(y1 + 1), _lon(x1 + 1), _lat(y0))
+    tr = from_bounds(*bounds, dem.shape[1], dem.shape[0])
+    with rasterio.open(target, "w", driver="GTiff", height=dem.shape[0], width=dem.shape[1],
+                       count=1, dtype="int16", crs="EPSG:4326", transform=tr,
+                       compress="deflate") as dst:
+        dst.write(dem, 1)
+    return target
+
+
+def read_terrain(path) -> np.ndarray:
+    """A terrain raster, from a GeoTIFF or from the legacy .bin the old projects wrote."""
+    import json
+
+    p = pathlib.Path(path)
+    if p.suffix == ".bin":
+        raw = p.read_bytes()
+        head = json.loads(raw[:256].decode().strip())
+        return np.frombuffer(raw[256:], np.int16).reshape(head["ny"] * 256, head["nx"] * 256)
+    import rasterio
+    with rasterio.open(p) as src:
+        return src.read(1)
+
+
+def terrain_px(frame_obj, zoom: int = 8, progress=None) -> np.ndarray:
+    """Elevation sampled onto the frame's own raster, at supersample resolution."""
+    import rasterio
+    from scipy.ndimage import map_coordinates
+
+    path = terrain(frame_obj, zoom=zoom, progress=progress)
+    with rasterio.open(path) as src:
+        dem = src.read(1).astype(np.float32)
+        tr = src.transform
+    hh, ww = frame_obj.h * frame_obj.ss, frame_obj.w * frame_obj.ss
+    out = np.zeros((hh, ww), np.float32)
+    inv = frame_obj.transformer(inverse=True)
+    for r0 in range(0, hh, 400):
+        r1 = min(r0 + 400, hh)
+        py, px = np.mgrid[r0:r1, 0:ww].astype(np.float64) + 0.5
+        x, y = frame_obj.from_px(px, py)
+        lon, lat = inv.transform(x, y)
+        col = (lon - tr.c) / tr.a
+        row = (lat - tr.f) / tr.e
+        out[r0:r1] = map_coordinates(dem, [row - 0.5, col - 0.5], order=1, mode="nearest")
+    return out
+
+
+# ---------------------------------------------------------------- the public entry point
+
+
+class Bundle:
+    """Everything `prepare()` needs: the area, its frame, the network and the discharge."""
+
+    def __init__(self, area, frame, reaches, q, lat, lon, dates, terrain_path, system_version):
+        self.area = area
+        self.frame = frame
+        self.reaches = reaches
+        self.q = q
+        self.lat = lat
+        self.lon = lon
+        self.dates = dates
+        self.terrain_path = terrain_path
+        self.system_version = system_version
+
+    def __repr__(self) -> str:
+        return (f"Bundle({self.area.name!r}, {len(self.reaches)} reaches, "
+                f"{len(self.dates)} days {self.dates[0]} to {self.dates[-1]})")
+
+
+def fetch(area: Area, year: int, size: tuple[int, int] = (1080, 1350), ss: int = 2,
+          margin: float = 0.08, fill: float | None = None, min_upland: float | None = None,
+          months=None, system_version: str = "4_0", zoom: int = 8, progress=None) -> Bundle:
+    """Everything needed to draw an area: discharge, river network and terrain.
+
+    >>> b = riverpulse.fetch(riverpulse.area(country="Namibia"), 2025)
+
+    Each input is cached, so a second call for the same area and year costs nothing.
+    """
+    from .frame import frame as make_frame
+
+    f = make_frame(area, size=size, ss=ss, margin=margin, fill=fill)
+    reaches = hydrorivers(area, min_upland=min_upland, progress=progress)
+    nc = glofas(area, year, months=months, system_version=system_version, progress=progress)
+    q, lat, lon, dates = read_glofas(nc)
+    tif = terrain(f, zoom=zoom, progress=progress)
+    return Bundle(area, f, reaches, q, lat, lon, dates, tif, system_version)

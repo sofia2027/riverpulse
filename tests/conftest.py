@@ -91,3 +91,35 @@ def write_synthetic_glofas(path, start="2025-01-02", n_days=3, with_nan=False,
 
 def write_synthetic_glofas_at(path, **kw):
     return write_synthetic_glofas(pathlib.Path(path), **kw)
+
+
+HR_ZIP = FIX / "HydroRIVERS_v10_af_shp.zip"
+
+
+def fake_terrarium_tile(z, x, y, value=1000.0):
+    """A 256x256 terrarium RGB tile encoding a constant elevation."""
+    v = value + 32768.0
+    r = int(v // 256) % 256
+    g = int(v - r * 256) % 256
+    b = int(round((v - int(v)) * 256)) % 256
+    t = np.zeros((256, 256, 3), dtype=np.uint8)
+    t[..., 0], t[..., 1], t[..., 2] = r, g, b
+    return t
+
+
+def small_frame(size=(120, 150)):
+    """A tiny frame over the fixture river network, cheap enough to rasterise in tests."""
+    return riverpulse.frame(area_from_bbox((12.4, -23.6, 18.6, -21.0)), size=size, ss=1)
+
+
+def write_legacy_terrain_bin(path, nx=1, ny=1, z=4, x0=8, y0=9):
+    """The custom .bin the eighteen hand-built projects wrote: JSON header, then int16."""
+    import json
+    head = json.dumps(dict(z=z, x0=x0, y0=y0, nx=nx, ny=ny)).encode().ljust(256, b" ")
+    dem = np.full((ny * 256, nx * 256), 1000, dtype=np.int16)
+    out = pathlib.Path(path)
+    if out.suffix != ".bin":
+        out = out / "legacy_terrain.bin"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(head + dem.tobytes())
+    return out

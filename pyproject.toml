@@ -30,6 +30,7 @@ dependencies = [
   "pillow>=10.0",
   "scipy>=1.10",
   "cdsapi>=0.7",
+  "requests>=2.28",
   "imageio-ffmpeg>=0.4",
   "platformdirs>=3.0",
   "pyyaml>=6.0",
