@@ -255,8 +255,9 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
            font=theme.font(lay.type_size("date"), "serif"), fill=ink)
 
     b = lay.region("metric")
-    o.text((b.x + 2, b.y), " ".join(resolved.metric_label),
-           font=theme.font(lay.type_size("label")), fill=muted)
+    spaced = " ".join(resolved.metric_label)
+    o.text((b.x + 2, b.y), spaced,
+           font=theme.font(fit_size(theme, spaced, lay.type_size("label"), b.w)), fill=muted)
     value = float(resolved.series[day])
     vf = theme.font(lay.type_size("metric"), "cond")
     o.text((b.x, b.y + lay.type_size("label") * 1.9), f"{value:,.0f}", fill=accent, font=vf)

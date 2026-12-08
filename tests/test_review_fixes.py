@@ -254,3 +254,20 @@ def test_several_folders_can_be_listed_for_existing_downloads(monkeypatch, tmp_p
     monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("RIVERPULSE_HYDRORIVERS", os.pathsep.join([str(a), str(b)]))
     assert sources._hydrorivers_zip("af").exists()
+
+
+@pytest.mark.parametrize("size", [(1080, 1350), (1920, 1350), (1080, 1080)])
+def test_the_metric_label_fits_its_box(size):
+    """Found on Botswana: DISCHARGE LEAVING THE AREA is longer than DISCHARGE TO THE SEA
+    and ran under the curve caption."""
+    import riverpulse as rp
+    from riverpulse.layout import Layout
+    th = rp.theme("paper")
+    p = prepared()
+    lay = Layout(rp.frame(p.frame.area, size=size))
+    box = lay.region("metric").w
+    for label in ("DISCHARGE TO THE SEA", "DISCHARGE LEAVING THE AREA",
+                  "THE LARGEST RIVER IN FRAME"):
+        spaced = " ".join(label)
+        fitted = render.fit_size(th, spaced, lay.type_size("label"), box)
+        assert th.font(fitted).getlength(spaced) <= box, (label, size)
