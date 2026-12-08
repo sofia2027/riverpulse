@@ -18,7 +18,7 @@ _TL, _TR, _BL, _BR = "tl", "tr", "bl", "br"
 # width 330 (0.306 from the right edge), the date block at y=1150 (0.148 from the bottom).
 _REGIONS = {
     "title":  (_TL, 0.044, 0.030, 0.62, 0.090),
-    "legend": (_TR, 0.028, 0.125, 0.306, 0.055),
+    "legend": (_TR, 0.028, 0.125, 0.360, 0.055),
     "date":   (_BL, 0.044, 0.148, 0.22, 0.042),
     "metric": (_BL, 0.044, 0.070, 0.22, 0.062),
     "curve":  (_BL, 0.287, 0.070, 0.278, 0.062),
@@ -28,8 +28,8 @@ _REGIONS = {
 
 # role -> fraction of frame height, floored so a small frame stays readable.
 _TYPE = {
-    "title": 0.0385, "subtitle": 0.0111, "caption": 0.0141, "date": 0.0296,
-    "metric": 0.0281, "label": 0.0104, "small": 0.0081,
+    "title": 0.0385, "subtitle": 0.0111, "caption": 0.0096, "date": 0.0296,
+    "metric": 0.0281, "label": 0.0089, "small": 0.0081,
 }
 _MIN_TYPE = 9
 

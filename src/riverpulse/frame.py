@@ -24,7 +24,7 @@ from .area import Area
 
 SMALL_AREA_DEG = 3.0        # below this span a UTM zone beats a continental Albers
 RIBBON_FRACTION = 0.05      # the ribbon cap, as a fraction of frame height
-RIBBON_QUANTILE = 0.995     # the discharge that just reaches the cap
+RIBBON_QUANTILE = 0.999     # quantile OF PER-REACH MAXIMA that just reaches the cap
 _MIN_Q = 1e-3
 
 
@@ -109,7 +109,14 @@ class Frame:
         if h_k is not None:
             return float(h_k), cap
         arr = np.asarray(q, dtype=float)
-        hi = float(np.quantile(arr, RIBBON_QUANTILE)) if arr.size else 0.0
+        if arr.size == 0:
+            return cap / math.sqrt(_MIN_Q), cap
+        # Take the quantile over each reach's own maximum, not over every reach-day. A
+        # network is mostly small streams sitting near zero, so a quantile over all
+        # reach-days lands far below the big rivers and makes every ribbon far too tall.
+        # On South Africa this gives h_k 1.04 against the hand-tuned 1.0.
+        per_reach_max = arr.max(axis=1) if arr.ndim == 2 else arr
+        hi = float(np.quantile(per_reach_max, RIBBON_QUANTILE))
         return cap / math.sqrt(max(hi, _MIN_Q)), cap
 
 

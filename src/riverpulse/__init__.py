@@ -9,10 +9,12 @@ from .citation import citation, citations
 from .frame import Frame, frame
 from . import prepare as _prepare_mod
 from .prepare import Prepared, prepare
+from . import render
+from .render import still
 from .sources import Bundle, fetch
 from .style import Theme, theme, themes
 
 __version__ = "0.1.0"
-__all__ = ["Area", "area", "auth", "progress", "Bundle", "Frame", "Event", "Label", "Labels", "Panel", "Prepared", "Theme", "cities", "event", "labels", "panel", "rivers", "prepare", "theme", "themes", "fetch", "frame", "citation", "citations", "__version__"]
+__all__ = ["Area", "area", "auth", "progress", "Bundle", "Frame", "Event", "Label", "Labels", "Panel", "Prepared", "Theme", "cities", "event", "still", "render", "labels", "panel", "rivers", "prepare", "theme", "themes", "fetch", "frame", "citation", "citations", "__version__"]
 
 prepare.load = _prepare_mod.load          # riverpulse.prepare.load(path)

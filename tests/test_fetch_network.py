@@ -95,3 +95,15 @@ def test_fetch_is_the_single_public_entry_point(local_rivers, monkeypatch, tmp_p
     assert b.frame.proj and len(b.reaches) > 0 and b.q.ndim == 3
     assert len(b.dates) == b.q.shape[0]
     assert b.area.name == "Namibia"
+
+
+def test_a_legacy_bin_can_be_imported_into_the_cache(tmp_path, monkeypatch):
+    from conftest import write_legacy_terrain_bin
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    f = small_frame()
+    b = write_legacy_terrain_bin(tmp_path / "old.bin")
+    out = sources.import_legacy_terrain(f, b, zoom=4)
+    assert out.exists()
+    calls = []
+    monkeypatch.setattr(sources, "_tile", lambda *a: calls.append(1))
+    assert sources.terrain(f, zoom=4) == out and not calls

@@ -182,6 +182,19 @@ def hydrorivers(area: Area, min_upland: float | None = None, progress=None):
 TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 
 
+def _padded_bbox(frame_obj):
+    """The frame's area, with a margin so the hillshade does not stop at the frame edge."""
+    w, s, e, n = frame_obj.area.bbox
+    pad = 0.15 * max(e - w, n - s)
+    return w - pad, s - pad, e + pad, n + pad
+
+
+def _terrain_target(frame_obj, zoom: int) -> pathlib.Path:
+    w, s, e, n = _padded_bbox(frame_obj)
+    key = f"{w:.3f}_{s:.3f}_{e:.3f}_{n:.3f}_z{zoom}".replace("-", "m")
+    return cache.subdir("terrain") / f"terrain_{key}.tif"
+
+
 def _tile(z: int, x: int, y: int) -> np.ndarray:
     """One terrarium tile as an RGB array. Replaced in tests; a network call."""
     import io
@@ -212,12 +225,8 @@ def terrain(frame_obj, zoom: int = 8, progress=None) -> pathlib.Path:
     import rasterio
     from rasterio.transform import from_bounds
 
-    area_obj = frame_obj.area
-    w, s, e, n = area_obj.bbox
-    pad = 0.15 * max(e - w, n - s)
-    w, s, e, n = w - pad, s - pad, e + pad, n + pad
-    key = f"{w:.3f}_{s:.3f}_{e:.3f}_{n:.3f}_z{zoom}".replace("-", "m")
-    target = cache.subdir("terrain") / f"terrain_{key}.tif"
+    w, s, e, n = _padded_bbox(frame_obj)
+    target = _terrain_target(frame_obj, zoom)
     if target.exists():
         return target
 
@@ -242,6 +251,44 @@ def terrain(frame_obj, zoom: int = 8, progress=None) -> pathlib.Path:
         return np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * ty / nt))))
 
     bounds = (_lon(x0), _lat(y1 + 1), _lon(x1 + 1), _lat(y0))
+    tr = from_bounds(*bounds, dem.shape[1], dem.shape[0])
+    with rasterio.open(target, "w", driver="GTiff", height=dem.shape[0], width=dem.shape[1],
+                       count=1, dtype="int16", crs="EPSG:4326", transform=tr,
+                       compress="deflate") as dst:
+        dst.write(dem, 1)
+    return target
+
+
+def _tile_bounds(z: int, x0: int, y0: int, nx: int, ny: int):
+    """Geographic bounds of a block of web-mercator tiles."""
+    n = 2 ** z
+
+    def lon(tx):
+        return tx / n * 360.0 - 180.0
+
+    def lat(ty):
+        return float(np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * ty / n)))))
+
+    return lon(x0), lat(y0 + ny), lon(x0 + nx), lat(y0)
+
+
+def import_legacy_terrain(frame_obj, bin_path, zoom: int = 8) -> pathlib.Path:
+    """Convert one of the hand-built projects' .bin terrain files into the cache.
+
+    The eighteen existing projects each stitched terrarium tiles into a custom file with a
+    256-byte JSON header. Those files are large and already downloaded, so this reuses one
+    rather than re-fetching every tile, and writes it where `terrain()` will find it.
+    """
+    import json
+
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    raw = pathlib.Path(bin_path).read_bytes()
+    head = json.loads(raw[:256].decode().strip())
+    dem = np.frombuffer(raw[256:], np.int16).reshape(head["ny"] * 256, head["nx"] * 256)
+    bounds = _tile_bounds(head["z"], head["x0"], head["y0"], head["nx"], head["ny"])
+    target = _terrain_target(frame_obj, zoom)
     tr = from_bounds(*bounds, dem.shape[1], dem.shape[0])
     with rasterio.open(target, "w", driver="GTiff", height=dem.shape[0], width=dem.shape[1],
                        count=1, dtype="int16", crs="EPSG:4326", transform=tr,

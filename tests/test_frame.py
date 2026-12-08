@@ -81,12 +81,26 @@ def test_antimeridian_area_is_refused_with_a_clear_message():
         riverpulse.frame(area_from_bbox((177.0, -18.5, -178.0, -16.0)))
 
 
-def test_ribbon_scale_puts_the_high_quantile_at_the_cap():
+def test_ribbon_scale_puts_the_biggest_rivers_at_the_cap():
+    """Anchored on per-reach maxima, not on all reach-days.
+
+    A network is mostly small streams near zero, so a quantile over every reach-day lands
+    far below the real rivers and every ribbon comes out several times too tall. Measured
+    on South Africa, this anchor reproduces the hand-tuned H_K of 1.0 to within 4%.
+    """
     f = riverpulse.frame(area_from_bbox(REF["za"][0]))
     q = np.abs(np.random.default_rng(0).normal(0, 300, (5000, 365)))
     h_k, h_max = f.ribbon_scale(q)
     assert 0.025 <= h_max / f.h <= 0.07
-    assert pytest.approx(h_max, rel=0.02) == h_k * math.sqrt(np.quantile(q, 0.995))
+    assert pytest.approx(h_max, rel=0.02) == h_k * math.sqrt(np.quantile(q.max(axis=1), 0.999))
+
+
+def test_a_network_of_mostly_small_streams_does_not_inflate_the_ribbons():
+    f = riverpulse.frame(area_from_bbox(REF["za"][0]))
+    q = np.full((2000, 365), 0.05)
+    q[:5] = 4000.0                      # five real rivers among two thousand trickles
+    h_k, h_max = f.ribbon_scale(q)
+    assert h_k * math.sqrt(4000.0) <= h_max * 1.05
 
 
 def test_ribbon_scale_survives_an_all_dry_network():
