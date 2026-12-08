@@ -155,15 +155,59 @@ def default_min_upland(area: Area) -> float:
     return float(np.clip(lo_up * (hi_up / lo_up) ** np.clip(t, 0.0, 1.0), lo_up, 2000.0))
 
 
+def _tls_help(host: str, what: str, extra: str = "") -> RuntimeError:
+    """The message to raise when TLS verification fails, which on a corporate network
+    usually means an inspecting proxy rather than anything wrong with the server."""
+    return RuntimeError(
+        f"could not verify the TLS certificate for {host}.\n"
+        "On a corporate network this normally means traffic is inspected by a proxy that "
+        "re-signs it with an internal certificate authority Python does not know about. "
+        "Two ways through, neither of which weakens verification:\n"
+        "  1. Point Python at your organisation's CA bundle:\n"
+        "       setx REQUESTS_CA_BUNDLE C:\\path\\to\\corporate-ca.pem   (Windows)\n"
+        "       export REQUESTS_CA_BUNDLE=/path/to/corporate-ca.pem       (macOS, Linux)\n"
+        "     Your IT team can export it; `pip install pip-system-certs` often fixes it "
+        "too, by making Python trust the system certificate store.\n"
+        f"  2. {extra}" if extra else
+        f"could not verify the TLS certificate for {host} while fetching {what}.")
+
+
+def _hydrorivers_search_dirs() -> list[pathlib.Path]:
+    """Folders to look in for an already-downloaded HydroRIVERS archive."""
+    import os
+    raw = os.environ.get("RIVERPULSE_HYDRORIVERS", "")
+    return [pathlib.Path(x).expanduser() for x in raw.split(os.pathsep) if x.strip()]
+
+
 def _hydrorivers_zip(code: str, progress=None) -> pathlib.Path:
-    """The HydroRIVERS archive for a continent, downloaded once (about 108 MB)."""
+    """The HydroRIVERS archive for a continent, downloaded once (about 108 MB).
+
+    Looked for in the cache first, then in any folder named by RIVERPULSE_HYDRORIVERS,
+    then downloaded. The second step matters on a locked-down network, and for anyone who
+    already has the file from other work -- it is 108 MB and it never changes.
+    """
     import requests
 
-    target = cache.subdir("hydrorivers") / f"HydroRIVERS_v10_{code}_shp.zip"
+    name = f"HydroRIVERS_v10_{code}_shp.zip"
+    target = cache.subdir("hydrorivers") / name
     if target.exists():
         return target
+    for d in _hydrorivers_search_dirs():
+        candidate = d / name
+        if candidate.is_file():
+            return candidate
     url = HYDRORIVERS_URL.format(code=code)
-    with requests.get(url, stream=True, timeout=600) as resp:
+    try:
+        resp_cm = requests.get(url, stream=True, timeout=600)
+    except requests.exceptions.SSLError:
+        raise _tls_help(
+            "data.hydrosheds.org", "the river network",
+            "Or download it yourself and point riverpulse at it, which avoids the "
+            f"transfer entirely if you already have it:\n"
+            f"       {url}\n"
+            "       setx RIVERPULSE_HYDRORIVERS C:\\folder\\holding\\the\\zip\n"
+            "     Several folders can be listed, separated the way PATH is.") from None
+    with resp_cm as resp:
         resp.raise_for_status()
         total = int(resp.headers.get("content-length", 0)) // (1 << 20) or None
         with report(f"HydroRIVERS {code} (~108 MB, once)", total=total, progress=progress) as r:
@@ -232,7 +276,12 @@ def _tile(z: int, x: int, y: int) -> np.ndarray:
     import requests
     from PIL import Image
 
-    resp = requests.get(TILE_URL.format(z=z, x=x, y=y), timeout=60)
+    try:
+        resp = requests.get(TILE_URL.format(z=z, x=x, y=y), timeout=60)
+    except requests.exceptions.SSLError:
+        raise _tls_help("s3.amazonaws.com", "the terrain tiles",
+                        "Or reuse a terrain file you already have with "
+                        "riverpulse.sources.import_legacy_terrain(frame, path).") from None
     resp.raise_for_status()
     return np.asarray(Image.open(io.BytesIO(resp.content)).convert("RGB"))
 

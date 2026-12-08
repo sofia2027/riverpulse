@@ -52,6 +52,28 @@ If that file already points at the CDS for ERA5, pass the EWDS token for the ses
 instead: `rp.auth(url="https://ewds.climate.copernicus.eu/api", key="...")`. Nothing is
 written to disk by this package.
 
+## On a corporate network
+
+If a download fails with `CERTIFICATE_VERIFY_FAILED ... self-signed certificate in
+certificate chain`, your traffic is being inspected by a proxy that re-signs it with an
+internal certificate authority Python does not trust. Do not turn verification off. Either
+point Python at your organisation's CA bundle:
+
+```powershell
+setx REQUESTS_CA_BUNDLE C:\path\to\corporate-ca.pem
+```
+
+(`pip install pip-system-certs` often fixes it too, by making Python trust the system
+certificate store), or reuse files you already have:
+
+```powershell
+setx RIVERPULSE_HYDRORIVERS C:\folder\holding\the\zip
+```
+
+`RIVERPULSE_HYDRORIVERS` takes several folders separated the way `PATH` is, and the
+archive never changes, so one copy serves every project. For terrain,
+`riverpulse.sources.import_legacy_terrain(frame, path)` takes an existing file.
+
 ## Making it yours
 
 Four builders, all optional. Pass none of them and you still get a finished film.

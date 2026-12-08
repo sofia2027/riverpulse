@@ -210,3 +210,47 @@ def test_panel_text_is_shrunk_to_fit_its_box(size):
     footer = builders.panel().resolve(p).footer
     fbox = lay.region("footer").w
     assert th.font(render.fit_size(th, footer, lay.type_size("small"), fbox)).getlength(footer) <= fbox
+
+
+# corporate TLS interception -------------------------------------------------
+def test_an_intercepted_tls_connection_explains_itself(monkeypatch, tmp_path):
+    import requests
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    monkeypatch.delenv("RIVERPULSE_HYDRORIVERS", raising=False)
+
+    def boom(*a, **k):
+        raise requests.exceptions.SSLError("self-signed certificate in certificate chain")
+
+    monkeypatch.setattr(requests, "get", boom)
+    with pytest.raises(RuntimeError) as e:
+        sources._hydrorivers_zip("af")
+    msg = str(e.value)
+    assert "REQUESTS_CA_BUNDLE" in msg
+    assert "RIVERPULSE_HYDRORIVERS" in msg
+    assert "verify=False" not in msg          # never suggest turning verification off
+
+
+def test_an_existing_hydrorivers_download_can_be_reused(monkeypatch, tmp_path):
+    from conftest import HR_ZIP
+    import shutil
+    store = tmp_path / "elsewhere"
+    store.mkdir()
+    shutil.copy(HR_ZIP, store / "HydroRIVERS_v10_af_shp.zip")
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("RIVERPULSE_HYDRORIVERS", str(store))
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("should not download"))
+    assert sources._hydrorivers_zip("af").exists()
+
+
+def test_several_folders_can_be_listed_for_existing_downloads(monkeypatch, tmp_path):
+    from conftest import HR_ZIP
+    import os
+    import shutil
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    shutil.copy(HR_ZIP, b / "HydroRIVERS_v10_af_shp.zip")
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("RIVERPULSE_HYDRORIVERS", os.pathsep.join([str(a), str(b)]))
+    assert sources._hydrorivers_zip("af").exists()
