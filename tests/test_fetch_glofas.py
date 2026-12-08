@@ -75,3 +75,15 @@ def test_fetch_skips_a_file_already_in_the_cache(tmp_path, monkeypatch):
 def test_cache_dir_can_be_overridden_by_the_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "somewhere"))
     assert cache.cache_dir() == tmp_path / "somewhere"
+
+
+def test_a_year_of_data_reads_back_as_that_calendar_year(tmp_path):
+    """Verified against a real Botswana 2024 download: the server returns valid_time
+    2024-01-02 .. 2024-12-31, so after the one-day shift the series is
+    2024-01-01 .. 2024-12-30. Only the last day of the year is missing, and no day of
+    the previous year appears."""
+    p = write_synthetic_glofas(tmp_path, start="2024-01-02", n_days=365)
+    _, _, _, dates = sources.read_glofas(p)
+    assert dates[0] == "2024-01-01"
+    assert dates[-1] == "2024-12-30"
+    assert len(dates) == 365

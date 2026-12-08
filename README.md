@@ -130,11 +130,12 @@ Please read these before publishing anything made with this package.
   profile for your area and for each of its largest basins separately, and says what it
   actually sees rather than reaching for a verdict.
 - **The reanalysis starts in 1979.** Earlier events are unavailable.
-- **A film of year Y runs 31 December Y-1 to 30 December Y.** GloFAS labels each 24-hour
-  mean with the end of its window, so the values dated 1 January describe 31 December.
-  Shifting them back is correct and is what gives the one-day offset at each end; asking
-  for the last day of the year would mean downloading the next year too. Pass
-  `months=[...]` if you need a specific window.
+- **A film of year Y runs 1 January Y to 30 December Y.** GloFAS labels each 24-hour mean
+  with the end of its window, so the values stamped 2 January describe 1 January, and the
+  package shifts them back. Verified against a real download: a request for 2024 returns
+  `valid_time` 2024-01-02 to 2024-12-31. The last day of the year is therefore missing,
+  because its mean is stamped 1 January of the following year; getting it would mean
+  downloading the next year as well. Pass `months=[...]` for a specific window.
 - **System version 4_0 is pinned** so results stay comparable between runs. GloFAS v5.0
   exists and has not been tested here; `rp.fetch(..., system_version="5_0")` to try it.
 
