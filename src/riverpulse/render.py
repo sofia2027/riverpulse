@@ -143,6 +143,10 @@ def _draw_panel(o, prepared, theme, lay, resolved, day):
     o.text((b.x, b.y), resolved.title, font=theme.font(lay.type_size("title"), "serif"), fill=ink)
     o.text((b.x + 4, b.y + lay.type_size("title") * 1.22), " ".join(resolved.subtitle),
            font=theme.font(lay.type_size("subtitle")), fill=muted)
+    caption = resolved.caption_for(prepared.dates[day])
+    if caption:
+        o.text((b.x + 4, b.y + lay.type_size("title") * 1.95), caption,
+               font=theme.font(int(lay.type_size("title") * 0.37), "serif"), fill=accent)
 
     b = lay.region("legend")
     cap_px = lay.type_size("caption")

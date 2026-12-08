@@ -47,9 +47,24 @@ def main() -> None:
 
     ev = rp.event("2025-06-08", "2025-06-24", at=(28.78, -31.59),
                   text="Eastern Cape floods - 9-11 June")
+    # Sofia's own choices, written the way a user of the package would write them.
+    labels = rp.labels(
+        cities=["Johannesburg", "Cape Town", "Durban", ("Port Elizabeth", "Gqeberha"),
+                "Bloemfontein",
+                # not in the bundled Natural Earth layer, so give it a position
+                rp.Label("Polokwane", 29.45, -23.90)],
+        rivers=["Orange", "Vaal", "Limpopo", "Tugela", "Olifants",
+                # not in the bundled layer, so give it a position
+                rp.Label("Breede", 20.4, -34.2)],
+    )
+    summer = "Summer rains: the interior and the east fill up"
+    winter = "Winter rains: the Western Cape's turn"
+    dry = "Dry season: most rivers shrink"
+    caption = {1: summer, 2: summer, 3: summer, 4: summer, 11: summer, 12: summer,
+               5: winter, 6: winter, 7: winter, 8: winter, 9: dry, 10: dry}
     out = OUT / f"za_{DATE}.png"
-    rp.still(p, date=DATE, out=out,
-             panel=rp.panel(title="South Africa's River Pulse",
+    rp.still(p, date=DATE, out=out, labels=labels,
+             panel=rp.panel(title="South Africa's River Pulse", caption=caption,
                             credit="(c) 2026 Sofia Lazar"),
              events=[ev])
     print(f"wrote {out}  in {time.time() - t0:.0f}s", flush=True)

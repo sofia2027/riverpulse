@@ -112,3 +112,64 @@ def test_the_metric_series_has_one_value_per_day():
     p = prepared()
     r = riverpulse.panel().resolve(p)
     assert len(r.series) == p.q.shape[1]
+
+
+# ---------------------------------------------------------------- choosing your own
+def test_cities_can_be_named_instead_of_auto_picked():
+    c = riverpulse.cities(ZA, names=["Johannesburg", "Cape Town", "Durban"])
+    assert [x.name for x in c] == ["Johannesburg", "Cape Town", "Durban"]
+
+
+def test_a_city_can_be_renamed_while_keeping_its_position():
+    [c] = riverpulse.cities(ZA, names=[("Port Elizabeth", "Gqeberha")])
+    assert c.name == "Gqeberha"
+    assert -34.5 < c.lat < -33.5 and 25 < c.lon < 26
+
+
+def test_an_unknown_city_name_suggests_near_matches():
+    with pytest.raises(ValueError, match="Johannesburg"):
+        riverpulse.cities(ZA, names=["Johanesburg"])
+
+
+def test_a_city_can_be_given_explicit_coordinates():
+    [c] = riverpulse.cities(ZA, names=[riverpulse.Label("Nowhere", 25.0, -29.0)])
+    assert c.name == "Nowhere"
+
+
+def test_rivers_can_be_named_too():
+    r = riverpulse.rivers(ZA, names=["Orange", "Vaal"])
+    assert [x.name for x in r] == ["Orange", "Vaal"]
+
+
+def test_labels_accepts_plain_strings():
+    lab = riverpulse.labels(cities=["Durban"], rivers=["Orange"]).resolve(ZA)
+    assert [c.name for c in lab.cities] == ["Durban"]
+    assert [r.name for r in lab.rivers] == ["Orange"]
+
+
+def test_a_caption_can_be_a_plain_string():
+    r = riverpulse.panel(caption="Winter rains").resolve(prepared())
+    assert r.caption_for("2025-06-11") == "Winter rains"
+
+
+def test_a_caption_can_vary_by_month():
+    p = prepared()
+    r = riverpulse.panel(caption={6: "Winter rains: the Western Cape's turn",
+                                  1: "Summer rains: the interior fills up"}).resolve(p)
+    assert "Western Cape" in r.caption_for("2025-06-11")
+    assert "interior" in r.caption_for("2025-01-11")
+    assert r.caption_for("2025-09-11") == ""
+
+
+def test_a_caption_can_be_a_callable():
+    r = riverpulse.panel(caption=lambda d: f"day {d}").resolve(prepared())
+    assert r.caption_for("2025-03-02") == "day 2025-03-02"
+
+
+def test_no_caption_is_the_default():
+    assert riverpulse.panel().resolve(prepared()).caption_for("2025-06-11") == ""
+
+
+def test_a_missing_place_points_at_the_escape_hatch():
+    with pytest.raises(ValueError, match=r"riverpulse\.Label"):
+        riverpulse.cities(ZA, names=["Polokwane"])

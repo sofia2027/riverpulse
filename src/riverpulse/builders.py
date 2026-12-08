@@ -12,6 +12,8 @@ the caller edits the list instead of building one.
 """
 from __future__ import annotations
 
+import datetime as _dt
+import difflib
 import functools
 import pathlib
 from dataclasses import dataclass, field
@@ -34,9 +36,48 @@ def _layer(name: str):
     return gpd.read_file(_DATA / name)
 
 
-def cities(area, top: int = 8) -> list[Label]:
-    """The largest populated places inside an area, biggest first."""
+def _pick(entries, layer, name_col, area, what: str) -> list[Label]:
+    """Resolve a caller's list of names into Labels, keeping their order.
+
+    An entry may be a name, a (name, display) pair when the layer's spelling is not the
+    one you want -- Natural Earth still says "Port Elizabeth", not "Gqeberha" -- or a
+    Label you built yourself.
+    """
+    g = layer[layer[name_col].notna()]
+    out = []
+    for entry in entries:
+        if isinstance(entry, Label):
+            out.append(entry)
+            continue
+        if isinstance(entry, (tuple, list)) and len(entry) == 2:
+            lookup, display = str(entry[0]), str(entry[1])
+        else:
+            lookup = display = str(entry)
+        hit = g[g[name_col].str.casefold() == lookup.casefold()]
+        if not len(hit):
+            close = difflib.get_close_matches(lookup, sorted(set(g[name_col])), n=4, cutoff=0.4)
+            hint = f" Did you mean: {', '.join(close)}?" if close else ""
+            raise ValueError(
+                f"no {what} called {lookup!r} in the bundled Natural Earth layer.{hint} "
+                f"It holds the larger places only, so for anything it misses give the "
+                f"position yourself: riverpulse.Label({lookup!r}, lon, lat)")
+        geom = hit.iloc[0].geometry
+        pt = geom if geom.geom_type == "Point" else geom.interpolate(0.5, normalized=True)
+        out.append(Label(display, float(pt.x), float(pt.y)))
+    return out
+
+
+def cities(area, top: int = 8, names=None) -> list[Label]:
+    """Populated places to label.
+
+    By default the largest inside the area, biggest first, so nobody has to look up
+    coordinates. Pass `names` to choose your own:
+
+    >>> cities(area, names=["Johannesburg", "Cape Town", ("Port Elizabeth", "Gqeberha")])
+    """
     g = _layer("ne_places.gpkg")
+    if names is not None:
+        return _pick(names, g, "NAME", area, "place")
     inside = g[g.geometry.within(area.geometry)]
     if not len(inside):
         return []
@@ -45,9 +86,11 @@ def cities(area, top: int = 8) -> list[Label]:
             for _, r in inside.iterrows()]
 
 
-def rivers(area, top: int = 6) -> list[Label]:
-    """Named rivers crossing an area, longest first, labelled at their midpoint."""
+def rivers(area, top: int = 6, names=None) -> list[Label]:
+    """Rivers to label: the longest crossing the area, or the ones you name."""
     g = _layer("ne_rivers.gpkg")
+    if names is not None:
+        return _pick(names, g, "name", area, "river")
     hit = g[g.intersects(area.geometry)].copy()
     hit = hit[hit["name"].notna()]
     if not len(hit):
@@ -77,9 +120,11 @@ class Labels:
     def resolve(self, area, top_cities: int = 8, top_rivers: int = 6) -> "Labels":
         """Fill in whatever was left to the package. `False` means 'none, deliberately'."""
         c = [] if self.cities is False else (
-            cities(area, top_cities) if self.cities is None else list(self.cities))
+            cities(area, top_cities) if self.cities is None
+            else cities(area, names=list(self.cities)))
         r = [] if self.rivers is False else (
-            rivers(area, top_rivers) if self.rivers is None else list(self.rivers))
+            rivers(area, top_rivers) if self.rivers is None
+            else rivers(area, names=list(self.rivers)))
         return Labels(cities=c, rivers=r)
 
 
@@ -133,6 +178,7 @@ def event(start: str, end: str, at: tuple, text: str) -> Event:
 class ResolvedPanel:
     title: str
     subtitle: str
+    caption: object
     metric_kind: str
     metric_label: str
     series: np.ndarray
@@ -140,11 +186,24 @@ class ResolvedPanel:
     credit: str
     footer: str
 
+    def caption_for(self, date: str) -> str:
+        """The caption for one day. Empty when there is none."""
+        c = self.caption
+        if c is None:
+            return ""
+        if callable(c):
+            return str(c(date))
+        if isinstance(c, dict):
+            month = _dt.date.fromisoformat(str(date)).month
+            return str(c.get(month, ""))
+        return str(c)
+
 
 @dataclass
 class Panel:
     title: str | None = None
     subtitle: str | None = None
+    caption: object = None
     metric: str = "auto"
     curve: bool = True
     credit: str | None = None
@@ -176,14 +235,23 @@ class Panel:
             "(Copernicus EMS, ECMWF) - Rivers: HydroRIVERS (HydroSHEDS) - "
             "Terrain: Mapzen / AWS Terrain Tiles")
         return ResolvedPanel(
+            caption=self.caption,
             title=self.title or f"{name}'s River Pulse",
             subtitle=self.subtitle or f"EVERY RIVER, EVERY DAY OF {prepared.dates[0][:4]}",
             metric_kind=kind, metric_label=label, series=np.asarray(series),
             curve=self.curve, credit=self.credit or "", footer=footer)
 
 
-def panel(title: str | None = None, subtitle: str | None = None, metric: str = "auto",
-          curve: bool = True, credit: str | None = None, footer: str | None = None) -> Panel:
-    """Title, subtitle, the headline number, the year curve and the credits."""
-    return Panel(title=title, subtitle=subtitle, metric=metric, curve=curve,
-                 credit=credit, footer=footer)
+def panel(title: str | None = None, subtitle: str | None = None, caption=None,
+          metric: str = "auto", curve: bool = True, credit: str | None = None,
+          footer: str | None = None) -> Panel:
+    """Title, subtitle, caption, the headline number, the year curve and the credits.
+
+    `caption` is the line under the title. It can be fixed text, a {month: text} mapping
+    for something that changes with the season, or a callable taking the date:
+
+    >>> panel(caption={6: "Winter rains: the Western Cape's turn",
+    ...                1: "Summer rains: the interior and the east fill up"})
+    """
+    return Panel(title=title, subtitle=subtitle, caption=caption, metric=metric,
+                 curve=curve, credit=credit, footer=footer)
