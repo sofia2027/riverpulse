@@ -91,3 +91,14 @@ def test_the_report_covers_each_basin_separately():
     out = check.report(p)
     assert out.count("PEAK FLOW") >= 1
     assert "777" in out
+
+
+def test_the_basin_table_leaves_out_basins_too_small_to_compare():
+    """Found by running Namibia: the table was ranking 42 km2 basins against the Orange."""
+    rows = check.drainage_comparison(prepared(), min_upland=1000.0)
+    assert all(r["upland"] >= 1000.0 for r in rows)
+
+
+def test_the_basin_table_keeps_the_largest_when_none_clear_the_floor():
+    rows = check.drainage_comparison(prepared(), min_upland=1e9)
+    assert rows and len(rows) <= 12

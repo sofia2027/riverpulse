@@ -72,7 +72,7 @@ def loses_peak(profile: list[dict], threshold: float = DECLINE_THRESHOLD) -> boo
     return (1.0 - peaks[-1] / peaks[top]) >= threshold
 
 
-def drainage_comparison(prepared) -> list[dict]:
+def drainage_comparison(prepared, min_upland: float = 1000.0, keep: int = 12) -> list[dict]:
     """Flow per unit catchment for each basin, with outliers flagged.
 
     Neighbouring basins should be broadly comparable. One an order of magnitude below the
@@ -84,9 +84,16 @@ def drainage_comparison(prepared) -> list[dict]:
     upland = prepared.upland
     mean_flow = prepared.q.mean(axis=1)
     rows = []
-    for b in np.unique(main):
+    areas = {b: float(upland[main == b].max()) for b in np.unique(main)}
+    # Comparing a 42 km2 basin's flow per unit catchment against the Orange's says
+    # nothing. Keep the basins big enough to be neighbours of each other; if none clear
+    # the floor, keep the largest few so the table is never empty.
+    big = [b for b, a in areas.items() if a >= min_upland]
+    if not big:
+        big = sorted(areas, key=areas.get, reverse=True)[:keep]
+    for b in sorted(big, key=areas.get, reverse=True)[:keep]:
         sel = np.where(main == b)[0]
-        area = float(upland[sel].max())
+        area = areas[b]
         if area <= 0:
             continue
         best = float(mean_flow[sel].max())
@@ -147,7 +154,8 @@ def report(prepared, zones: int = 6, basins: int = 4) -> str:
                             peak_profile(prepared, zones=zones))
 
     rows = drainage_comparison(prepared)
-    for r in rows[:basins]:
+    # profile the biggest basins, not the ones that happen to top the per-area ranking
+    for r in sorted(rows, key=lambda x: -x["upland"])[:basins]:
         prof = peak_profile(prepared, zones=zones, basin=r["basin"])
         if len(prof) >= 2:
             lines += _profile_block(

@@ -222,3 +222,32 @@ def test_a_snapped_reach_is_not_rescaled_even_with_a_different_weak_flow():
 def test_a_misspelled_threshold_is_an_error_not_a_silent_default():
     with pytest.raises(TypeError):
         match_on(grid_with_channel(), reach(), main_uplands=50.0)
+
+
+def test_a_small_reach_sharing_a_cell_with_a_big_river_does_not_inherit_its_flood():
+    """Found by running Namibia: headwater zones of 30-45 km2 were peaking at 3,827 m3/s,
+    the Orange's hydrograph, because case 3 keeps the cell under the midpoint and a 5 km
+    cell can hold both a trunk and a tributary."""
+    from conftest import grid_custom, reach_at
+    import geopandas as gpd
+    import pandas as pd
+    g = grid_custom({(5, 5): 900.0, (5, 4): 0.03})
+    sib = reach_at(g.lon[5], g.lat[1], dis_av=0.6, upland=1000.0, rid=2)
+    rs = gpd.GeoDataFrame(pd.concat(
+        [reach_at(g.lon[5], g.lat[5], dis_av=0.0, upland=40.0), sib], ignore_index=True),
+        crs=4326)
+    cells, _ = match_on(g, rs)
+    assert g.mean_at(cells[0]) < 10.0
+
+
+def test_a_small_reach_with_no_plausible_cell_takes_the_quietest_nearby():
+    from conftest import grid_custom, reach_at
+    import geopandas as gpd
+    import pandas as pd
+    g = grid_custom({(5, 5): 900.0, (5, 4): 700.0, (5, 6): 500.0}, dry=400.0)
+    sib = reach_at(g.lon[5], g.lat[1], dis_av=0.6, upland=1000.0, rid=2)
+    rs = gpd.GeoDataFrame(pd.concat(
+        [reach_at(g.lon[5], g.lat[5], dis_av=0.0, upland=40.0), sib], ignore_index=True),
+        crs=4326)
+    cells, _ = match_on(g, rs)
+    assert g.mean_at(cells[0]) <= 500.0

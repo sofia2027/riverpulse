@@ -158,7 +158,9 @@ def match_cells(reaches, q, lat, lon, search: int = SEARCH, weak_flow: float = W
     # whether a candidate cell is plausible for a given catchment.
     usable = (~no_target) & (upland > 0)
     specific_q = float(np.median(dis[usable] / upland[usable])) if usable.any() else None
-    ceiling = (snap_cap * specific_q * upland) if specific_q else np.full(len(dis), np.inf)
+    # a floor so the ceiling never falls below what a single small cell plausibly carries
+    ceiling = (np.maximum(snap_cap * specific_q * upland, weak_flow)
+               if specific_q else np.full(len(dis), np.inf))
 
     # First pass: how wet is the best cell anywhere in each reach's window? A snap candidate
     # has to be a real channel, not merely non-zero -- in an arid grid every cell carries a
@@ -189,8 +191,14 @@ def match_cells(reaches, q, lat, lon, search: int = SEARCH, weak_flow: float = W
             snap_cost = np.where(wet & plausible, dist - 1e-6 * np.log10(np.maximum(cm, 1e-6)),
                                  np.inf)
             snap_blocked |= snap & wet & ~plausible
-            # case 3 keeps the cell under its own midpoint: distance alone, no magnitude term
-            keep_cost = np.full(len(dis), dist)
+            # Case 3 prefers the cell under its own midpoint, but the same plausibility
+            # ceiling applies. A 0.05 degree cell is about 5 km across and can hold a
+            # trunk and a tributary at once: without this, a 40 km2 headwater next to the
+            # Orange inherits the Orange's flood, which is what Namibia showed at 3,827
+            # m3/s in a zone of 30-45 km2 catchments. Where nothing nearby is plausible,
+            # prefer the quietest cell rather than the nearest.
+            keep_cost = np.where(plausible, dist,
+                                 1e3 + np.log10(np.maximum(cm, 1e-6)) + 1e-3 * dist)
             cost = np.where(snap, snap_cost, np.where(no_target, keep_cost, match_cost))
             hit = cost < best_cost
             best[hit] = (yy * n_lon + xx)[hit]
