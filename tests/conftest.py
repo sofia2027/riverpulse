@@ -243,3 +243,13 @@ def prepared_with_one_flood_day(day=10, size=(120, 150)):
     q = np.full((len(rs), 30), 0.5, dtype=np.float32)
     q[:, day] = 400.0
     return prepared(q=q, size=size)
+
+
+def stub_all_downloads(monkeypatch, tmp_path, bbox=(11.4, -29.3, 25.9, -16.4)):
+    """Point every network call at local fixtures. No GloFAS data, no HTTP."""
+    from riverpulse import sources
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(sources, "_hydrorivers_zip", lambda code, progress=None: HR_ZIP)
+    monkeypatch.setattr(sources, "_tile", fake_terrarium_tile)
+    nc = write_synthetic_glofas(tmp_path, n_days=6, bbox=bbox, name="stub.nc")
+    monkeypatch.setattr(sources, "glofas", lambda *a, **k: nc)

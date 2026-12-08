@@ -1,9 +1,133 @@
 # riverpulse
 
-GloFAS river discharge animations for any river network.
+**GloFAS river discharge animations for any river network.**
 
-Status: in development. See `docs/superpowers/specs/` for the design and
-`docs/superpowers/plans/` for the build plan. Full documentation arrives with
-the first release.
+Point it at a country or at your own shapefile and it draws every river in the area, every
+day of a year, as an animated map: ribbon height is discharge, colour is how that reach is
+running against its own normal.
 
-MIT licensed. Cite with `riverpulse.citation()`, or see `CITATION.cff`.
+Built out of eighteen hand-made versions of the same thing, for South Africa, Namibia,
+Germany, the USA, Saudi Arabia, Israel, France, the DRC and others.
+
+```python
+import riverpulse as rp
+
+rp.auth()                                        # Copernicus credentials, checked once
+area = rp.area(country="Namibia")                # or rp.area(file="my_basin.geojson")
+
+d = rp.fetch(area, year=2025)                    # GloFAS + HydroRIVERS + terrain, cached
+p = rp.prepare(d)                                # reaches matched to cells, arid-safe
+
+rp.still(p, date="2025-03-22", out="check.png")  # judge one frame first
+rp.animate(p, "namibia.mp4", fps=30)
+```
+
+Nothing above needs a projection, a frame size, a ribbon scale or a single coordinate.
+Those are derived from the area, which is the thing the eighteen hand-made versions each
+tuned by hand.
+
+## Installing
+
+```bash
+pip install riverpulse
+```
+
+Python 3.10 or newer.
+
+## Credentials
+
+GloFAS lives in the Copernicus **Early Warning Data Store**, which is separate from the
+Climate Data Store many people already use for ERA5.
+
+1. Make a free ECMWF account and accept the **CEMS-FLOODS datasets licence** on the
+   [dataset page](https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical).
+2. Put your token in `~/.cdsapirc` (`%USERPROFILE%\.cdsapirc` on Windows):
+
+   ```yaml
+   url: https://ewds.climate.copernicus.eu/api
+   key: <your-personal-access-token>
+   ```
+
+If that file already points at the CDS for ERA5, pass the EWDS token for the session
+instead: `rp.auth(url="https://ewds.climate.copernicus.eu/api", key="...")`. Nothing is
+written to disk by this package.
+
+## Making it yours
+
+Four builders, all optional. Pass none of them and you still get a finished film.
+
+```python
+labels = rp.labels(
+    cities=["Windhoek", "Walvis Bay",
+            ("Luederitz", "Lüderitz"),           # rename what Natural Earth calls it
+            rp.Label("Gobabeb", 15.04, -23.56)], # not in the layer, so give a position
+    rivers=["Kuiseb", "Swakop", "Ugab"],
+)
+
+rp.animate(p, "namibia.mp4",
+           theme=rp.theme("paper"),              # rp.themes() lists them
+           labels=labels,
+           events=[rp.event("2025-03-18", "2025-03-26", at=(14.5, -22.7),
+                            text="Swakop in flood")],
+           panel=rp.panel(title="Namibia's River Pulse",
+                          caption={1: "Summer rains", 7: "The dry months"}))
+```
+
+`cities()` and `rivers()` find their own labels from bundled Natural Earth layers and rank
+them, so the starting point is a sensible list you edit rather than an empty one.
+
+## Arid and ephemeral rivers
+
+HydroRIVERS reports a long-term mean flow of exactly zero for many real main channels in
+dry regions — the whole lower Ugab, the Kuiseb's outlet. A matcher that aims at that
+number goes looking for the emptiest cell nearby and finds one, which draws a real river
+as a dead channel. `prepare()` handles this: a reach with a large catchment and no usable
+mean is snapped to the model's own channel, while a genuinely small wadi is left alone.
+`p.report` says how many of each.
+
+The colour scale also assumes nothing about permanence. Flow is read against the reach's
+own median plus a small epsilon, so a dry bed reads as *usual* when dry and lights up when
+it runs, and an ephemeral river stays comparable with a permanent one. `reference="q95"`
+is available if you would rather see dry channels drawn as dry.
+
+## Limitations
+
+Please read these before publishing anything made with this package.
+
+- **GloFAS is a global model.** It is not a measurement. Anyone using it for real work
+  should validate it against gauge records for their own catchment. This package shows
+  what the model says and reports how well each reach matched; it does not validate.
+- **The values are 24-hour means.** An instantaneous flood peak can be several times the
+  daily mean, so compare these numbers with the daily-mean column of a gauge record, never
+  with a recorded peak.
+- **No transmission loss.** The routing has no channel-bed infiltration, so a flood sent
+  down a sand river never soaks away. Measured across Namibia's seven ephemeral coastal
+  basins, not one showed a declining flood peak. `rp.check.report(p)` will tell you what
+  the model does in your area.
+- **The reanalysis starts in 1979.** Earlier events are unavailable.
+- **System version 4_0 is pinned** so results stay comparable between runs. GloFAS v5.0
+  exists and has not been tested here; `rp.fetch(..., system_version="5_0")` to try it.
+
+## Data and citation
+
+```python
+print(rp.citation())        # or rp.citation(fmt="bibtex")
+```
+
+The package is MIT licensed. The data is not this package's to license: GloFAS is used
+under the CEMS-FLOODS datasets licence, which each user accepts themselves, and no GloFAS
+data is redistributed here. HydroRIVERS is free for commercial and non-commercial use and
+asks for a citation and a link to [hydrosheds.org](https://www.hydrosheds.org). Natural
+Earth is public domain. The bundled fonts are under the SIL Open Font License.
+
+If you use this, cite the software and the data:
+
+- Lazar, S. (2026). *riverpulse: GloFAS river discharge animations for any river network.*
+  https://github.com/sofia2027/riverpulse
+- Harrigan, S. et al. (2020). GloFAS-ERA5 operational global river discharge reanalysis
+  1979–present. *Earth System Science Data* **12**, 2043–2060.
+  https://doi.org/10.5194/essd-12-2043-2020
+- Copernicus Emergency Management Service. *River discharge and related historical data
+  from the Global Flood Awareness System.* https://doi.org/10.24381/cds.a4fdd6b9
+- Lehner, B. and Grill, G. (2013). Global river hydrography and network routing.
+  *Hydrological Processes* **27**(15), 2171–2186.

@@ -1,0 +1,52 @@
+"""Task 15: the README example, start to finish, without touching the network."""
+import pathlib
+
+import pytest
+
+import riverpulse
+from conftest import area_from_bbox, stub_all_downloads
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def test_the_readme_example_runs_against_synthetic_data(tmp_path, monkeypatch):
+    stub_all_downloads(monkeypatch, tmp_path)
+    area = area_from_bbox((12.4, -23.6, 18.6, -21.0), name="Namibia")
+    d = riverpulse.fetch(area, 2025, size=(96, 120), ss=1, zoom=4, min_upland=100)
+    p = riverpulse.prepare(d, min_upland=100)
+    riverpulse.still(p, date=p.dates[2], out=tmp_path / "s.png", zoom=4)
+    out = riverpulse.animate(p, tmp_path / "na.mp4", fps=10, per_day=1,
+                             intro=0.0, outro=0.0, zoom=4)
+    assert out.exists() and (tmp_path / "s.png").exists()
+    assert "reaches" in riverpulse.check.report(p)
+
+
+def test_the_public_surface_stays_small():
+    import types
+    names = [n for n in riverpulse.__all__
+             if callable(getattr(riverpulse, n))
+             and not isinstance(getattr(riverpulse, n), (type, types.ModuleType))]
+    assert len(names) <= 20, sorted(names)
+
+
+def test_everything_in_all_actually_exists():
+    for n in riverpulse.__all__:
+        assert hasattr(riverpulse, n), n
+
+
+def test_no_glofas_data_is_committed():
+    assert not list((ROOT / "tests").rglob("*.nc"))
+    assert not list((ROOT / "src").rglob("*.nc"))
+
+
+def test_the_readme_shows_the_example_the_tests_run():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for call in ("import riverpulse as rp", "rp.area(", "rp.fetch(", "rp.prepare(",
+                 "rp.still(", "rp.animate("):
+        assert call in readme, call
+
+
+def test_the_readme_states_the_limitations():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
+    for phrase in ("24-hour mean", "transmission loss", "cems-floods", "1979"):
+        assert phrase in readme, phrase
