@@ -1,0 +1,189 @@
+"""The four things a caller composes: a theme, labels, events and the panel.
+
+These are functions rather than forty keyword arguments on animate() because a caller has
+to be able to discover them. Each returns an object that validates on construction, so a
+bad date or a point in the wrong country fails at the call and not three hundred frames
+into a render.
+
+cities() and rivers() are the ones that matter most. Every hand-built project typed its
+city and river labels by hand with coordinates; nobody trying this package is going to
+look up the longitude of eight Namibian towns, so the labels are found from the area and
+the caller edits the list instead of building one.
+"""
+from __future__ import annotations
+
+import functools
+import pathlib
+from dataclasses import dataclass, field
+
+import numpy as np
+
+_DATA = pathlib.Path(__file__).resolve().parent / "data"
+
+
+@dataclass(frozen=True)
+class Label:
+    name: str
+    lon: float
+    lat: float
+
+
+@functools.lru_cache(maxsize=2)
+def _layer(name: str):
+    import geopandas as gpd
+    return gpd.read_file(_DATA / name)
+
+
+def cities(area, top: int = 8) -> list[Label]:
+    """The largest populated places inside an area, biggest first."""
+    g = _layer("ne_places.gpkg")
+    inside = g[g.geometry.within(area.geometry)]
+    if not len(inside):
+        return []
+    inside = inside.sort_values("POP_MAX", ascending=False).head(int(top))
+    return [Label(str(r["NAME"]), float(r.geometry.x), float(r.geometry.y))
+            for _, r in inside.iterrows()]
+
+
+def rivers(area, top: int = 6) -> list[Label]:
+    """Named rivers crossing an area, longest first, labelled at their midpoint."""
+    g = _layer("ne_rivers.gpkg")
+    hit = g[g.intersects(area.geometry)].copy()
+    hit = hit[hit["name"].notna()]
+    if not len(hit):
+        return []
+    hit["geometry"] = hit.geometry.intersection(area.geometry)
+    hit = hit[~hit.geometry.is_empty]
+    if not len(hit):
+        return []
+    # Rank in an equal-area projection rather than in degrees: at 60 N a degree of
+    # longitude is half what it is at the equator, so degree-length would rank a northern
+    # river below a tropical one of the same size.
+    hit["_len"] = hit.geometry.to_crs(
+        "+proj=cea +lat_ts=30 +datum=WGS84 +units=m +no_defs").length
+    hit = hit.sort_values("_len", ascending=False).drop_duplicates("name").head(int(top))
+    out = []
+    for _, r in hit.iterrows():
+        p = r.geometry.interpolate(0.5, normalized=True)
+        out.append(Label(str(r["name"]), float(p.x), float(p.y)))
+    return out
+
+
+@dataclass
+class Labels:
+    cities: object = None
+    rivers: object = None
+
+    def resolve(self, area, top_cities: int = 8, top_rivers: int = 6) -> "Labels":
+        """Fill in whatever was left to the package. `False` means 'none, deliberately'."""
+        c = [] if self.cities is False else (
+            cities(area, top_cities) if self.cities is None else list(self.cities))
+        r = [] if self.rivers is False else (
+            rivers(area, top_rivers) if self.rivers is None else list(self.rivers))
+        return Labels(cities=c, rivers=r)
+
+
+def labels(cities=None, rivers=None) -> Labels:
+    """City and river labels. Leave either out and the package finds them."""
+    return Labels(cities=cities, rivers=rivers)
+
+
+@dataclass
+class Event:
+    """A dated annotation with a leader line, bound to a dataset before it is drawn."""
+
+    start: str
+    end: str
+    at: tuple
+    text: str
+    _bound: bool = field(default=False, repr=False)
+
+    def __post_init__(self):
+        if str(self.end) < str(self.start):
+            raise ValueError(f"event end {self.end!r} is before its start {self.start!r}")
+        if len(self.at) != 2:
+            raise ValueError("at= must be (lon, lat)")
+
+    def bind(self, prepared) -> "Event":
+        """Check the event against a dataset: its dates must exist, its point must be in frame."""
+        lo, hi = prepared.dates[0], prepared.dates[-1]
+        if str(self.end) < lo or str(self.start) > hi:
+            raise ValueError(
+                f"event {self.start}..{self.end} falls outside this dataset, which runs "
+                f"{lo} to {hi}")
+        area = getattr(prepared.frame, "area", None)
+        if area is not None:
+            from shapely.geometry import Point
+            if not area.geometry.buffer(0.5).contains(Point(*self.at)):
+                raise ValueError(
+                    f"event point {self.at} is outside {area.name!r}")
+        self._bound = True
+        return self
+
+    def active(self, date: str) -> bool:
+        return str(self.start) <= str(date) <= str(self.end)
+
+
+def event(start: str, end: str, at: tuple, text: str) -> Event:
+    """A dated annotation. `at` is (lon, lat)."""
+    return Event(start=str(start), end=str(end), at=tuple(at), text=str(text))
+
+
+@dataclass
+class ResolvedPanel:
+    title: str
+    subtitle: str
+    metric_kind: str
+    metric_label: str
+    series: np.ndarray
+    curve: bool
+    credit: str
+    footer: str
+
+
+@dataclass
+class Panel:
+    title: str | None = None
+    subtitle: str | None = None
+    metric: str = "auto"
+    curve: bool = True
+    credit: str | None = None
+    footer: str | None = None
+
+    def resolve(self, prepared) -> ResolvedPanel:
+        """Settle the title and the headline metric against a dataset."""
+        area = getattr(prepared.frame, "area", None)
+        name = area.name if area is not None else "River"
+        outlet = prepared.outlet
+        kind = self.metric
+        if kind == "auto":
+            kind = "outlets" if outlet.any() else "reach"
+        if kind == "outlets":
+            if not outlet.any():
+                raise ValueError(
+                    f"{name!r} has no reach that ends at the sea, so metric='outlets' has "
+                    "nothing to total. Use metric='reach' or 'auto'.")
+            series = prepared.q[outlet].sum(0)
+            label = "DISCHARGE TO THE SEA"
+        elif kind == "reach":
+            k = int(np.argmax(prepared.upland))
+            series = prepared.q[k]
+            label = "THE LARGEST RIVER IN FRAME"
+        else:
+            raise ValueError(f"metric must be 'auto', 'outlets' or 'reach', not {self.metric!r}")
+        footer = self.footer or (
+            f"Discharge: GloFAS v4 reanalysis, system version {prepared.system_version} "
+            "(Copernicus EMS, ECMWF) - Rivers: HydroRIVERS (HydroSHEDS) - "
+            "Terrain: Mapzen / AWS Terrain Tiles")
+        return ResolvedPanel(
+            title=self.title or f"{name}'s River Pulse",
+            subtitle=self.subtitle or f"EVERY RIVER, EVERY DAY OF {prepared.dates[0][:4]}",
+            metric_kind=kind, metric_label=label, series=np.asarray(series),
+            curve=self.curve, credit=self.credit or "", footer=footer)
+
+
+def panel(title: str | None = None, subtitle: str | None = None, metric: str = "auto",
+          curve: bool = True, credit: str | None = None, footer: str | None = None) -> Panel:
+    """Title, subtitle, the headline number, the year curve and the credits."""
+    return Panel(title=title, subtitle=subtitle, metric=metric, curve=curve,
+                 credit=credit, footer=footer)
