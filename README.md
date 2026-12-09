@@ -1,6 +1,20 @@
+<div align="center">
+
+<img src="docs/media/logo.png" width="104" alt="">
+
 # riverpulse
 
 **GloFAS river discharge animations for any river network.**
+
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1E6FA8?style=flat-square)](https://www.python.org/)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-1E6FA8?style=flat-square)](LICENSE)
+[![GloFAS v4 reanalysis](https://img.shields.io/badge/GloFAS-v4%20reanalysis-E35E30?style=flat-square)](https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical)
+
+<img src="docs/acceptance/na_2025-03-22.png" width="430" alt="Namibia on 22 March 2025, the summer rains filling the interior">
+
+<sub>Namibia, 22 March 2025 &mdash; one frame of 835</sub>
+
+</div>
 
 Point it at a country or at your own shapefile and it draws every river in the area, every
 day of a year, as an animated map: ribbon height is discharge, colour is how that reach is
@@ -27,6 +41,22 @@ Those are derived from the area, which is the thing the eighteen hand-made versi
 tuned by hand. That includes the shape of the canvas: Switzerland is wider than it is
 tall and gets a square frame, South Africa gets a portrait one. Pass `size=(1620, 1080)`
 to `fetch()` if you would rather choose.
+
+## What it produces
+
+<div align="center">
+
+<img src="docs/media/namibia-loop.gif" width="430" alt="Eight seconds of Namibia's 2025 flood season">
+
+<sub>February to May 2025, the summer rains arriving and draining away</sub>
+
+</div>
+
+A film is one frame per day of the year at 30 fps: ribbon height is discharge, colour is
+how that reach is running against its own median. The same five lines produced
+[South Africa](docs/acceptance/za_2025-06-11.png) and
+[Botswana](docs/acceptance/bw_2025.png), on two continents and in both hemispheres,
+without a hand-tuned number between them.
 
 ## Installing
 
