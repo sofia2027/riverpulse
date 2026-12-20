@@ -15,6 +15,9 @@ htmlcov/
 # never commit data or renders
 *.nc
 *.zip
+# ...except the 30-reach synthetic stand-in the tests run on, built by
+# tests/fixtures/make_fixtures.py. Without it 92 tests fail on a fresh clone.
+!tests/fixtures/HydroRIVERS_v10_af_shp.zip
 *.bin
 *.tif
 *.mp4
