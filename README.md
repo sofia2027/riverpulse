@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="docs/media/logo.png" width="104" alt="">
+<img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/media/logo.png" width="104" alt="">
 
 # riverpulse
 
 **GloFAS river discharge animations for any river network.**
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1E6FA8?style=flat-square)](https://www.python.org/)
-[![Licence MIT](https://img.shields.io/badge/licence-MIT-1E6FA8?style=flat-square)](LICENSE)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-1E6FA8?style=flat-square)](https://github.com/sofia2027/riverpulse/blob/main/LICENSE)
 [![GloFAS v4 reanalysis](https://img.shields.io/badge/GloFAS-v4%20reanalysis-E35E30?style=flat-square)](https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical)
 
-<img src="docs/acceptance/na_2025-03-22.png" width="430" alt="Namibia on 22 March 2025, the summer rains filling the interior">
+<img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/acceptance/na_2025-03-22.png" width="430" alt="Namibia on 22 March 2025, the summer rains filling the interior">
 
 <sub>Namibia, 22 March 2025 &mdash; one frame of 835</sub>
 
@@ -46,7 +46,7 @@ to `fetch()` if you would rather choose.
 
 <div align="center">
 
-<img src="docs/media/namibia-loop.gif" width="430" alt="Eight seconds of Namibia's 2025 flood season">
+<img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/media/namibia-loop.gif" width="430" alt="Eight seconds of Namibia's 2025 flood season">
 
 <sub>February to May 2025, the summer rains arriving and draining away</sub>
 
@@ -54,9 +54,9 @@ to `fetch()` if you would rather choose.
 
 A film is one frame per day of the year at 30 fps: ribbon height is discharge, colour is
 how that reach is running against its own median. The same five lines produced
-[South Africa](docs/acceptance/za_2025-06-11.png) and
-[Botswana](docs/acceptance/bw_2025.png), on two continents and in both hemispheres,
-without a hand-tuned number between them.
+[South Africa](https://github.com/sofia2027/riverpulse/blob/main/docs/acceptance/za_2025-06-11.png) and
+[Botswana](https://github.com/sofia2027/riverpulse/blob/main/docs/acceptance/bw_2025.png) without a hand-tuned number between them,
+and Switzerland the same way, in a square frame because it is wider than it is tall.
 
 ## Installing
 

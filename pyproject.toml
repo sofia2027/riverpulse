@@ -16,6 +16,11 @@ classifiers = [
   "Intended Audience :: Science/Research",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: OS Independent",
   "Topic :: Scientific/Engineering :: Hydrology",
   "Topic :: Scientific/Engineering :: Visualization",
 ]
@@ -43,6 +48,8 @@ dev = ["pytest>=7.4", "pyyaml>=6.0"]
 [project.urls]
 Homepage = "https://github.com/sofia2027/riverpulse"
 Source = "https://github.com/sofia2027/riverpulse"
+Documentation = "https://github.com/sofia2027/riverpulse#readme"
+Issues = "https://github.com/sofia2027/riverpulse/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/riverpulse"]
