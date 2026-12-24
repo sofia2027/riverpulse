@@ -80,7 +80,7 @@ Things that would make this a failure even if every function works:
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | GloFAS reanalysis starts 1979                                  | `fetch()` must refuse pre-1979 with a clear message, not return empty data                                                                     |
 | Values are 24-hour means ending 00 UTC                         | `valid_time` is dated a day late and must be shifted back one day; instantaneous gauge peaks can never be reproduced, and the docs must say so |
-| LISFLOOD has no channel-bed infiltration                       | GloFAS cannot show transmission loss. Confirmed Dec 2026: 0 of 7 Namibian ephemeral rivers show a declining flood peak. Document, don't hide   |
+| GloFAS 4.0 has no channel-bed infiltration (5.0 adds it)       | It cannot show transmission loss. Confirmed Dec 2026: 0 of 7 Namibian ephemeral rivers show a declining flood peak. Document, don't hide       |
 | HydroRIVERS is ~108 MB per continent                           | Cached download with progress and a clear first-run message                                                                                    |
 | Windows / PowerShell is the primary environment                | No POSIX-only `strftime` — `%-d` crashes on Windows and is a live bug in the reference code; all paths via `pathlib`                           |
 | EWDS needs an ECMWF account and CEMS-FLOODS licence acceptance | Cannot be automated; `auth()` links the licence page                                                                                           |
@@ -458,8 +458,12 @@ public only if he approves. Two consequences to plan around:
   the name `riverpulse` only at that point. Verified free on PyPI as of 2026-12-08, along with
   `glofas`, `pyglofas` and `glofas-tools`.
 
-Review by a GloFAS developer is also the natural moment to raise the Ugab and Kuiseb drainage
-anomaly, which is a finding about GloFAS rather than about this package.
+**Revised 2026-12-24.** This section used to say that the Ugab and the Kuiseb show a drainage
+anomaly in GloFAS. They do not. On the upstream area map of GloFAS 4.0 both rivers reach the sea
+with their whole catchment: 29,342 km² for the Ugab and 18,749 km² for the Kuiseb, against 29,440
+and 16,814 km² in HydroRIVERS. What stands out is how little water they carry. In 2025 it is 1.9
+and 1.6 m³/s on average, while the Omaruru, a smaller river between them, has 6.6. Rain or
+calibration could explain that, and neither has been checked.
 
 ## What is left to the builder
 
