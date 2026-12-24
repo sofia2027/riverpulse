@@ -104,7 +104,12 @@ setx RIVERPULSE_HYDRORIVERS C:\folder\holding\the\zip
 
 `RIVERPULSE_HYDRORIVERS` takes several folders separated the way `PATH` is, and the
 archive never changes, so one copy serves every project. For terrain,
-`riverpulse.sources.import_legacy_terrain(frame, path)` takes an existing file.
+`riverpulse.sources.import_legacy_terrain(frame, path)` takes an existing file. For the flow,
+hand over a GloFAS file of the same area and year; no Copernicus account is needed then:
+
+```python
+d = rp.fetch(area, year=2025, glofas_file="my_glofas_2025.nc")
+```
 
 ## Making it yours
 

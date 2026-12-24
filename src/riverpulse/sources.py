@@ -469,22 +469,44 @@ class Bundle:
                 f"{len(self.dates)} days {self.dates[0]} to {self.dates[-1]})")
 
 
+def _check_glofas_file(path, area: Area, year: int, lat, lon, dates) -> None:
+    """Refuse a file of another place or year, which would draw a wrong map without a word."""
+    name = pathlib.Path(path).name
+    in_year = sum(d.startswith(f"{int(year)}-") for d in dates)
+    if not in_year or in_year < len(dates) - 1:     # a file may start on 31 December
+        raise ValueError(f"{name} holds {dates[0]} to {dates[-1]}, not the year {year}")
+    w, s, e, n = area.bbox
+    cell = 0.05         # a file gives the centres of its squares, so allow for one at the edge
+    if (w < lon.min() - cell or e > lon.max() + cell
+            or s < lat.min() - cell or n > lat.max() + cell):
+        raise ValueError(
+            f"{name} covers {lon.min():.1f} to {lon.max():.1f} E and {lat.min():.1f} to "
+            f"{lat.max():.1f} N, which does not hold all of {area.name}")
+
+
 def fetch(area: Area, year: int, size: tuple[int, int] | None = None, ss: int = 2,
           margin: float = 0.08, fill: float | None = None, min_upland: float | None = None,
-          months=None, system_version: str = "4_0", zoom: int = 8, progress=None) -> Bundle:
+          months=None, system_version: str = "4_0", zoom: int = 8, progress=None,
+          glofas_file=None) -> Bundle:
     """Everything needed to draw an area: discharge, river network and terrain.
 
     >>> b = riverpulse.fetch(riverpulse.area(country="Namibia"), 2025)
 
     `size` defaults to a canvas chosen from the area's shape; pass one to override.
     Each input is cached, so a second call for the same area and year costs nothing.
+
+    `glofas_file` takes a GloFAS file you already have for this area and year. Nothing is
+    asked of Copernicus then, so it works without an account.
     """
     from .frame import frame as make_frame
 
     f = make_frame(area, size=size, ss=ss, margin=margin, fill=fill)
     reaches = hydrorivers(area, min_upland=min_upland, progress=progress)
-    nc = glofas(area, year, months=months, system_version=system_version, progress=progress)
+    nc = glofas_file or glofas(area, year, months=months, system_version=system_version,
+                               progress=progress)
     q, lat, lon, dates = read_glofas(nc)
+    if glofas_file:
+        _check_glofas_file(glofas_file, area, year, lat, lon, dates)
     tif = terrain(f, zoom=zoom, progress=progress)
     b = Bundle(area, f, reaches, q, lat, lon, dates, tif, system_version)
     b.year = int(year)

@@ -3,7 +3,8 @@ import pytest
 
 import riverpulse
 from riverpulse import cache, sources
-from conftest import area_from_bbox, write_synthetic_glofas, write_synthetic_glofas_at
+from conftest import (area_from_bbox, stub_all_downloads, write_synthetic_glofas,
+                      write_synthetic_glofas_at)
 
 NA = area_from_bbox((11.4, -29.3, 25.9, -16.4), name="Namibia")
 
@@ -87,3 +88,48 @@ def test_a_year_of_data_reads_back_as_that_calendar_year(tmp_path):
     assert dates[0] == "2024-01-01"
     assert dates[-1] == "2024-12-30"
     assert len(dates) == 365
+
+
+# ------------------------------------------------------- a file you already have
+
+WINDHOEK = area_from_bbox((16.6, -23.0, 17.5, -22.0), name="Windhoek")
+
+
+@pytest.fixture
+def no_copernicus(monkeypatch, tmp_path):
+    """Rivers and terrain from fixtures, and a failure if anything asks Copernicus."""
+    stub_all_downloads(monkeypatch, tmp_path)
+
+    def asked(*a, **k):
+        raise AssertionError("asked Copernicus for a file that was handed over")
+
+    monkeypatch.setattr(sources, "glofas", asked)
+
+
+def test_fetch_takes_a_glofas_file_you_already_have(no_copernicus, tmp_path):
+    """No account and no queue: this is how the Colab notebook runs for everyone."""
+    nc = write_synthetic_glofas(tmp_path, n_days=4, name="mine.nc")
+    b = riverpulse.fetch(WINDHOEK, 2025, size=(96, 120), ss=1, zoom=4, glofas_file=nc)
+    assert b.dates == ["2025-01-01", "2025-01-02", "2025-01-03", "2025-01-04"]
+    assert (b.q == sources.read_glofas(nc)[0]).all()
+
+
+def test_a_glofas_file_of_another_year_is_refused(no_copernicus, tmp_path):
+    """The title says "every day of 2024", so the days have to be from 2024."""
+    nc = write_synthetic_glofas(tmp_path, start="2025-01-02", name="mine.nc")
+    with pytest.raises(ValueError, match="mine.nc holds 2025-01-01 to 2025-01-03, not the year 2024"):
+        riverpulse.fetch(WINDHOEK, 2024, size=(96, 120), ss=1, zoom=4, glofas_file=nc)
+
+
+def test_a_glofas_file_of_several_years_is_refused(no_copernicus, tmp_path):
+    """Two years drawn under one year's title would also move every reach's median."""
+    nc = write_synthetic_glofas(tmp_path, start="2024-12-20", n_days=30, name="long.nc")
+    with pytest.raises(ValueError, match="long.nc holds 2024-12-19 to 2025-01-17, not the year 2025"):
+        riverpulse.fetch(WINDHOEK, 2025, size=(96, 120), ss=1, zoom=4, glofas_file=nc)
+
+
+def test_a_glofas_file_of_another_place_is_refused(no_copernicus, tmp_path):
+    """Every reach would silently take the nearest square at the edge of the file."""
+    nc = write_synthetic_glofas(tmp_path, bbox=(5.0, 45.0, 11.0, 48.0), name="alps.nc")
+    with pytest.raises(ValueError, match="alps.nc .*does not hold all of Windhoek"):
+        riverpulse.fetch(WINDHOEK, 2025, size=(96, 120), ss=1, zoom=4, glofas_file=nc)
