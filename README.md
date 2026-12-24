@@ -209,6 +209,11 @@ Please read these before publishing anything made with this package.
   can be far off: in South Africa's Breede, near Swellendam, version 4.0 has 3 m³/s on
   average in 2025. HydroRIVERS, another estimate, has 55 for the natural flow of 1971 to
   2000.
+- **The total counts the rivers on the map.** The number at the bottom adds up every drawn
+  river that reaches the sea or leaves the area. riverpulse draws rivers from a catchment size
+  that suits the area; `rp.fetch(..., min_upland=30)` sets it to 30 km². For South Africa on
+  11 June 2025 that gives 5,151 m³/s, as in the picture above. With the automatic 506 km², as
+  in the notebook, it is 4,708.
 - **The values are 24-hour means.** An instantaneous flood peak can be several times the
   daily mean, so compare these numbers with the daily-mean column of a gauge record, never
   with a recorded peak.
