@@ -239,6 +239,15 @@ def _next_on_the_map(r, near) -> list[int]:
     return [follow(k) for k in r.NEXT_DOWN.astype(int)]
 
 
+def _lines(geom):
+    """The lines of a shape. A river that touches a border without crossing it is a point there."""
+    from shapely.geometry import MultiLineString
+
+    if geom.geom_type != "GeometryCollection":
+        return geom
+    return MultiLineString([g for g in geom.geoms if g.geom_type == "LineString"])
+
+
 def hydrorivers(area: Area, min_upland: float | None = None, progress=None):
     """The reaches inside an area, as a GeoDataFrame in EPSG:4326.
 
@@ -257,8 +266,8 @@ def hydrorivers(area: Area, min_upland: float | None = None, progress=None):
     r = near[near.UPLAND_SKM >= min_upland]
     if len(r):
         r = r[r.intersects(area.geometry)].copy()
-        r["geometry"] = r.geometry.intersection(area.geometry)
-        r = r[~r.geometry.is_empty]
+        r["geometry"] = [_lines(g) for g in r.geometry.intersection(area.geometry)]
+        r = r[[g.length > 0 for g in r.geometry]]
     if not len(r):
         raise ValueError(
             f"no river reaches of at least {min_upland:g} km2 in {area.name!r}, looking in "

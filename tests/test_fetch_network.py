@@ -2,6 +2,7 @@
 import numpy as np
 import pytest
 import rasterio
+from shapely.geometry import MultiPolygon, Polygon
 
 import riverpulse
 from riverpulse import sources
@@ -50,6 +51,34 @@ def test_hydrorivers_refuses_an_area_above_the_reach_ceiling(local_rivers, monke
     monkeypatch.setattr(sources, "REACH_CEILING", 5)
     with pytest.raises(ValueError, match="min_upland"):
         sources.hydrorivers(NA, min_upland=1)
+
+
+def test_a_river_that_only_touches_the_border_is_left_out(tmp_path, monkeypatch):
+    """Inside the area it is a point: nothing to draw, and prepare() crashed on it.
+
+    HydroRIVERS runs diagonally through the corners of its grid cells, and a catchment
+    outline made on the same grid has its corners there.
+    """
+    path = river_file(tmp_path, [
+        (1, 2, 16.0, -22.0, 17.0, -22.0),
+        (2, 3, 17.0, -22.0, 18.0, -22.0),       # ends on the border...
+        (3, 0, 18.0, -22.0, 19.0, -22.0)])      # ...where this one starts, outside
+    monkeypatch.setattr(sources, "_hydrorivers_zip", lambda code, progress=None: path)
+    r = sources.hydrorivers(area_from_bbox((15.0, -23.0, 18.0, -21.0)), min_upland=10)
+    assert list(r.HYRIV_ID) == [1, 2]
+    assert r.NEXT_DOWN.iloc[-1] == 0 or r.NEXT_DOWN.iloc[-1] not in set(r.HYRIV_ID)
+
+
+def test_a_river_that_touches_one_part_and_crosses_another_keeps_its_course(tmp_path, monkeypatch):
+    crossed = [(15.0, -23.0), (16.0, -23.0), (16.0, -21.0), (15.0, -21.0)]
+    touched = [(14.5, -22.0), (14.0, -21.0), (15.0, -21.0)]     # one corner lies on the river
+    area = riverpulse.Area(name="Two parts", continent_code="af",
+                           geometry=MultiPolygon([Polygon(crossed), Polygon(touched)]))
+    path = river_file(tmp_path, [(1, 0, 14.2, -22.0, 17.0, -22.0)])
+    monkeypatch.setattr(sources, "_hydrorivers_zip", lambda code, progress=None: path)
+    r = sources.hydrorivers(area, min_upland=10)
+    assert r.geom_type.iloc[0] in ("LineString", "MultiLineString")
+    assert r.geometry.iloc[0].bounds == pytest.approx((15.0, -22.0, 16.0, -22.0))
 
 
 def test_a_border_river_that_comes_back_leaves_the_area_once(tmp_path, monkeypatch):
