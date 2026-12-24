@@ -53,7 +53,9 @@ def store(monkeypatch):
                 self.reply({"asset": {"value": {"href": href, "type": "application/netcdf",
                                                 "file:size": self.size or len(self.file)}}})
             elif path[-2] == "jobs":
-                self.reply(self.job(path[-1]))
+                job = self.job(path[-1])
+                gone = job["status"] == "deleted"
+                self.reply({"title": "job not found"} if gone else job, 404 if gone else 200)
             elif path[-2] == "processes":
                 self.reply({"id": path[-1]})
             else:
@@ -119,3 +121,14 @@ def test_half_a_file_is_not_taken_for_the_whole_year(store, tmp_path):
     with pytest.raises(RuntimeError):
         sources._retrieve(REQUEST, tmp_path / "water.nc")
     assert not (tmp_path / "water.nc").exists()
+
+
+@pytest.mark.parametrize("status", [["running", "running", "deleted"], 6 * ["running"] + ["deleted"],
+                                    ["running", "running", "dismissed"]])
+def test_a_request_that_was_deleted_ends_with_a_plain_sentence(store, tmp_path, status):
+    """A stuck request can only be deleted on the website. Whoever does it has the page still open."""
+    store.jobs["stuck"] = earlier(status)
+    with pytest.raises(RuntimeError, match="deleted.*[Rr]un this again") as told:
+        sources._retrieve(REQUEST, tmp_path / "water.nc")
+    assert "404" not in str(told.value) and "\n" not in str(told.value)
+    assert store.sent == []

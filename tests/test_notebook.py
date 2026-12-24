@@ -2,6 +2,7 @@
 import pathlib
 import re
 import shutil
+import types
 import zipfile
 
 import nbformat
@@ -126,3 +127,15 @@ def test_your_own_place_works_without_running_the_demo_first(notebook, tmp_path,
     assert "saved two_basins_2024.mp4" in printed(cell["yours-film"])
     assert (tmp_path / "two_basins_2024.mp4").stat().st_size > 0
     assert "the right token" not in nbformat.writes(nbformat.v4.new_notebook(cells=notebook.cells[1:]))
+
+
+@pytest.mark.parametrize("problem", [RuntimeError("The request was deleted."), OSError("No connection.")])
+def test_a_download_that_fails_is_told_in_one_sentence(notebook, capsys, problem):
+    """These readers do not program. A page of error text would not tell them what to do."""
+    def fetch(*args, **kwargs):
+        raise problem
+
+    cell = next(c.source for c in notebook.cells if c.id == "yours")
+    rp = types.SimpleNamespace(area=lambda **k: "a place", fetch=fetch, prepare=None)
+    exec(cell, {"signed_in": True, "rp": rp})
+    assert capsys.readouterr().out == f"{problem}\n"

@@ -105,22 +105,38 @@ def _sent_before(url: str, key: str, request: dict) -> str | None:
     return None
 
 
+def _was_deleted(problem: Exception) -> bool:
+    """Whether Copernicus stopped knowing the request while riverpulse waited for it."""
+    answer = getattr(problem, "response", None)
+    if answer is None:
+        return str(problem) in ("API state 'deleted'", "API state 'dismissed'")
+    return answer.status_code == 404 and "/jobs/" in answer.url
+
+
 def _retrieve(request: dict, target: pathlib.Path) -> None:
     """Get one file from the data store. Replaced in tests; the only call to Copernicus.
 
     The queue there can take more than an hour. A request that was sent by a session that
     has ended since is picked up where it is, instead of waiting at the back of the queue.
+    One that is stuck has to be deleted on the website, and is then sent afresh.
     """
     import cdsapi
+    from requests import HTTPError
 
     from .auth import credentials
 
     url, key = credentials()
     store = cdsapi.Client(url=url, key=key).client
     earlier = _sent_before(url, key, request)
-    job = store.get_remote(earlier) if earlier else store.submit(DATASET, request)
     part = target.with_suffix(".part")
-    job.download(str(part))
+    try:
+        job = store.get_remote(earlier) if earlier else store.submit(DATASET, request)
+        job.download(str(part))
+    except (HTTPError, RuntimeError) as problem:
+        if _was_deleted(problem):
+            raise RuntimeError("The request was deleted at Copernicus before its data was ready. "
+                               "Run this again to send a new one.") from problem
+        raise
     part.replace(target)
 
 

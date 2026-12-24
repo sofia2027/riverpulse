@@ -98,7 +98,8 @@ accepted the licence, before anything is downloaded.
 Copernicus puts every request in a queue. A year of data can be there in three minutes or
 take more than an hour. If your session ends in the meantime, ask for the same area and
 year again: riverpulse finds the request in your account and waits for it, instead of
-sending a new one.
+sending a new one. If nothing has come after three hours, the request is probably stuck:
+delete it under [your requests](https://ewds.climate.copernicus.eu/requests) and ask again.
 
 ## Your own study area
 
