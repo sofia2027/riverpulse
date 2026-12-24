@@ -10,8 +10,10 @@ values dated 2 January describe 1 January; reading shifts them back a day.
 """
 from __future__ import annotations
 
+import functools
 import pathlib
 import re
+import time
 
 import numpy as np
 
@@ -172,6 +174,29 @@ def _tls_help(host: str, what: str, extra: str = "") -> RuntimeError:
         f"could not verify the TLS certificate for {host} while fetching {what}.")
 
 
+PAUSES = (0, 1, 3, 9)       # seconds before each try of a download
+
+
+def _insist(download, what: str, host: str, other_way: str):
+    """The result of `download()`, which is tried again when the connection fails on the way."""
+    from requests import exceptions as no
+
+    for pause in PAUSES:
+        time.sleep(pause)
+        try:
+            return download()
+        except no.SSLError:
+            raise _tls_help(host, what, other_way) from None
+        except (no.ConnectionError, no.Timeout, no.ChunkedEncodingError) as e:
+            why = type(e).__name__
+        except no.HTTPError as e:
+            if e.response.status_code < 500:
+                raise
+            why = f"error {e.response.status_code}"
+    raise RuntimeError(f"{what} did not arrive from {host} ({why}), after {len(PAUSES)} tries. "
+                       "Check your internet connection and run this again.")
+
+
 def _hydrorivers_search_dirs() -> list[pathlib.Path]:
     """Folders to look in for an already-downloaded HydroRIVERS archive."""
     import os
@@ -197,27 +222,27 @@ def _hydrorivers_zip(code: str, progress=None) -> pathlib.Path:
         if candidate.is_file():
             return candidate
     url = HYDRORIVERS_URL.format(code=code)
-    try:
-        resp_cm = requests.get(url, stream=True, timeout=600)
-    except requests.exceptions.SSLError:
-        raise _tls_help(
-            "data.hydrosheds.org", "the river network",
-            "Or download it yourself and point riverpulse at it, which avoids the "
-            f"transfer entirely if you already have it:\n"
-            f"       {url}\n"
-            "       setx RIVERPULSE_HYDRORIVERS C:\\folder\\holding\\the\\zip\n"
-            "     Several folders can be listed, separated the way PATH is.") from None
-    with resp_cm as resp:
-        resp.raise_for_status()
-        total = int(resp.headers.get("content-length", 0)) // (1 << 20) or None
-        with report(f"HydroRIVERS {code} (~108 MB, once)", total=total, progress=progress) as r:
-            tmp = target.with_suffix(".part")
-            with open(tmp, "wb") as fh:
-                for chunk in resp.iter_content(1 << 20):
-                    fh.write(chunk)
-                    r.update()
-            tmp.replace(target)
-    return target
+
+    def download() -> pathlib.Path:
+        with requests.get(url, stream=True, timeout=120) as resp:
+            resp.raise_for_status()
+            total = int(resp.headers.get("content-length", 0)) // (1 << 20) or None
+            with report(f"HydroRIVERS {code} (~108 MB, once)", total=total, progress=progress) as r:
+                tmp = target.with_suffix(".part")
+                with open(tmp, "wb") as fh:
+                    for chunk in resp.iter_content(1 << 20):
+                        fh.write(chunk)
+                        r.update()
+                tmp.replace(target)
+        return target
+
+    return _insist(
+        download, "the river network", "data.hydrosheds.org",
+        "Or download it yourself and point riverpulse at it, which avoids the "
+        f"transfer entirely if you already have it:\n"
+        f"       {url}\n"
+        "       setx RIVERPULSE_HYDRORIVERS C:\\folder\\holding\\the\\zip\n"
+        "     Several folders can be listed, separated the way PATH is.")
 
 
 def _next_on_the_map(r, near) -> list[int]:
@@ -316,21 +341,29 @@ def _terrain_target(frame_obj, zoom: int) -> pathlib.Path:
     return cache.subdir("terrain") / f"terrain_{key}.tif"
 
 
+@functools.lru_cache(maxsize=1)
+def _session():
+    """One connection for all the tiles. A new one for each takes four times as long."""
+    import requests
+
+    return requests.Session()
+
+
 def _tile(z: int, x: int, y: int) -> np.ndarray:
     """One terrarium tile as an RGB array. Replaced in tests; a network call."""
     import io
 
-    import requests
     from PIL import Image
 
-    try:
-        resp = requests.get(TILE_URL.format(z=z, x=x, y=y), timeout=60)
-    except requests.exceptions.SSLError:
-        raise _tls_help("s3.amazonaws.com", "the terrain tiles",
-                        "Or reuse a terrain file you already have with "
-                        "riverpulse.sources.import_legacy_terrain(frame, path).") from None
-    resp.raise_for_status()
-    return np.asarray(Image.open(io.BytesIO(resp.content)).convert("RGB"))
+    def download() -> bytes:
+        resp = _session().get(TILE_URL.format(z=z, x=x, y=y), timeout=20)
+        resp.raise_for_status()
+        return resp.content
+
+    png = _insist(download, "the terrain tiles", "s3.amazonaws.com",
+                  "Or reuse a terrain file you already have with "
+                  "riverpulse.sources.import_legacy_terrain(frame, path).")
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGB"))
 
 
 def _tile_xy(lon: float, lat: float, z: int) -> tuple[int, int]:
