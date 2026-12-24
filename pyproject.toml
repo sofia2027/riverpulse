@@ -43,7 +43,7 @@ dependencies = [
 
 [project.optional-dependencies]
 progress = ["tqdm>=4.65"]
-dev = ["pytest>=7.4", "pyyaml>=6.0"]
+dev = ["pytest>=7.4", "pyyaml>=6.0", "matplotlib>=3.7", "nbclient>=0.8", "ipykernel>=6.0"]
 
 [project.urls]
 Homepage = "https://github.com/sofia2027/riverpulse"

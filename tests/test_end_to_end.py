@@ -34,9 +34,15 @@ def test_everything_in_all_actually_exists():
         assert hasattr(riverpulse, n), n
 
 
-def test_no_glofas_data_is_committed():
-    assert not list((ROOT / "tests").rglob("*.nc"))
-    assert not list((ROOT / "src").rglob("*.nc"))
+def test_the_only_glofas_data_here_is_the_notebook_sample_and_it_names_its_source():
+    """The CEMS-FLOODS licence lets an extract be passed on if readers are told whose it is."""
+    import xarray as xr
+    found = [p for d in ("docs", "notebooks", "src", "tests", "tools")
+             for p in (ROOT / d).rglob("*.nc")]
+    assert [p.name for p in found] == ["namibia_2025.nc"]
+    with xr.open_dataset(found[0]) as d:
+        assert ("Contains modified Copernicus Emergency Management Service information 2025"
+                in d.attrs["notice"])
 
 
 def test_the_readme_shows_the_example_the_tests_run():

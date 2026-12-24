@@ -1,13 +1,11 @@
 """Task 6: the river network, the terrain, and the public fetch()."""
-import zipfile
-
 import numpy as np
 import pytest
 import rasterio
 
 import riverpulse
 from riverpulse import sources
-from conftest import (HR_ZIP, area_from_bbox, fake_terrarium_tile, small_frame,
+from conftest import (HR_ZIP, area_from_bbox, fake_terrarium_tile, river_file, small_frame,
                       write_legacy_terrain_bin, write_synthetic_glofas)
 
 NA = area_from_bbox((12.4, -23.6, 18.6, -21.0), name="Namibia")
@@ -52,25 +50,6 @@ def test_hydrorivers_refuses_an_area_above_the_reach_ceiling(local_rivers, monke
     monkeypatch.setattr(sources, "REACH_CEILING", 5)
     with pytest.raises(ValueError, match="min_upland"):
         sources.hydrorivers(NA, min_upland=1)
-
-
-def river_file(tmp_path, reaches):
-    """A HydroRIVERS archive holding only these reaches: (id, next id, lon0, lat0, lon1, lat1)."""
-    import geopandas as gpd
-    from shapely.geometry import LineString
-    folder = tmp_path / "HydroRIVERS_v10_af_shp"
-    folder.mkdir()
-    gpd.GeoDataFrame(
-        [dict(HYRIV_ID=i, NEXT_DOWN=nxt, MAIN_RIV=reaches[-1][0], UPLAND_SKM=5000.0 + i,
-              DIS_AV_CMS=9.0, LENGTH_KM=30.0, ENDORHEIC=0,
-              geometry=LineString([(x0, y0), (x1, y1)]))
-         for i, nxt, x0, y0, x1, y1 in reaches],
-        crs=4326).to_file(folder / "HydroRIVERS_v10_af.shp", driver="ESRI Shapefile")
-    out = tmp_path / "HydroRIVERS_v10_af_shp.zip"
-    with zipfile.ZipFile(out, "w") as z:
-        for f in folder.iterdir():
-            z.write(f, f"HydroRIVERS_v10_af_shp/{f.name}")
-    return out
 
 
 def test_a_border_river_that_comes_back_leaves_the_area_once(tmp_path, monkeypatch):

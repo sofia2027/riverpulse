@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import pathlib
+import zipfile
 
 import numpy as np
 import pytest
@@ -96,6 +97,25 @@ def write_synthetic_glofas_at(path, **kw):
 HR_ZIP = FIX / "HydroRIVERS_v10_af_shp.zip"
 
 
+def river_file(tmp_path, reaches):
+    """A HydroRIVERS archive holding only these reaches: (id, next id, lon0, lat0, lon1, lat1)."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+    folder = tmp_path / "HydroRIVERS_v10_af_shp"
+    folder.mkdir()
+    gpd.GeoDataFrame(
+        [dict(HYRIV_ID=i, NEXT_DOWN=nxt, MAIN_RIV=reaches[-1][0], UPLAND_SKM=5000.0 + i,
+              DIS_AV_CMS=9.0, LENGTH_KM=30.0, ENDORHEIC=0,
+              geometry=LineString([(x0, y0), (x1, y1)]))
+         for i, nxt, x0, y0, x1, y1 in reaches],
+        crs=4326).to_file(folder / "HydroRIVERS_v10_af.shp", driver="ESRI Shapefile")
+    out = tmp_path / "HydroRIVERS_v10_af_shp.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        for f in folder.iterdir():
+            z.write(f, f"HydroRIVERS_v10_af_shp/{f.name}")
+    return out
+
+
 def fake_terrarium_tile(z, x, y, value=1000.0):
     """A 256x256 terrarium RGB tile encoding a constant elevation."""
     v = value + 32768.0
@@ -128,7 +148,7 @@ def write_legacy_terrain_bin(path, nx=1, ny=1, z=4, x0=8, y0=9):
 # ---------------------------------------------------------------- matching helpers
 #
 # A synthetic grid with one wet channel column and dry cells either side, plus reaches
-# placed on it. No GloFAS data: the licence forbids shipping any.
+# placed on it. No GloFAS data is needed.
 
 GRID_LAT0, GRID_LON0, GRID_STEP, GRID_N = -22.0, 15.0, 0.05, 11
 CHANNEL_COL = 5

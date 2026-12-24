@@ -1,0 +1,2 @@
+# keep GitHub from calling this a Jupyter project: the notebook is an example, the library is Python
+notebooks/** linguist-documentation

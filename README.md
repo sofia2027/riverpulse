@@ -9,6 +9,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1E6FA8?style=flat-square)](https://www.python.org/)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-1E6FA8?style=flat-square)](https://github.com/sofia2027/riverpulse/blob/main/LICENSE)
 [![GloFAS v4 reanalysis](https://img.shields.io/badge/GloFAS-v4%20reanalysis-E35E30?style=flat-square)](https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical)
+[![Open in Colab](https://img.shields.io/badge/Open%20in-Colab-F9AB00?style=flat-square&logo=googlecolab&logoColor=white)](https://colab.research.google.com/github/sofia2027/riverpulse/blob/main/notebooks/riverpulse.ipynb)
 
 <img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/acceptance/na_2025-03-22.png" width="430" alt="Namibia on 22 March 2025, the summer rains filling the interior">
 
@@ -19,6 +20,11 @@
 Point it at a country or at your own shapefile and it draws every river in the area, every
 day of a year, as an animated map: ribbon height is discharge, colour is how that reach is
 running against its own normal.
+
+**Never used Python? [Open the notebook in Google Colab](https://colab.research.google.com/github/sofia2027/riverpulse/blob/main/notebooks/riverpulse.ipynb)** and click ▶ on
+each box, from top to bottom. You get a map of any day, a film of the whole year and the
+year of a single river, with Namibia in 2025 as the example. A Google account is all you
+need: nothing to install, and no Copernicus account.
 
 Built out of eighteen hand-made versions of the same thing, for South Africa, Namibia,
 Germany, the USA, Saudi Arabia, Israel, France, the DRC and others.
@@ -61,10 +67,11 @@ and Switzerland the same way, in a square frame because it is wider than it is t
 ## Installing
 
 ```bash
-pip install riverpulse
+pip install "git+https://github.com/sofia2027/riverpulse"
 ```
 
-Python 3.10 or newer.
+Python 3.10 or newer. riverpulse is not on PyPI yet, so `pip install riverpulse` does not
+get you this package.
 
 ## Credentials
 
@@ -201,10 +208,13 @@ print(rp.citation())        # or rp.citation(fmt="bibtex")
 ```
 
 The package is MIT licensed. The data is not this package's to license: GloFAS is used
-under the CEMS-FLOODS datasets licence, which each user accepts themselves, and no GloFAS
-data is redistributed here. HydroRIVERS is free for commercial and non-commercial use and
-asks for a citation and a link to [hydrosheds.org](https://www.hydrosheds.org). Natural
-Earth is public domain. The bundled fonts are under the SIL Open Font License.
+under the CEMS-FLOODS datasets licence, which each user accepts themselves. The only GloFAS
+data here is the example of the Colab notebook, `notebooks/namibia_2025.nc`: daily flow for
+Namibia, cut out of the full file, with its values unchanged. It contains modified Copernicus
+Emergency Management Service information 2025. HydroRIVERS is free for commercial and
+non-commercial use and asks for a citation and a link to
+[hydrosheds.org](https://www.hydrosheds.org). Natural Earth is public domain. The bundled
+fonts are under the SIL Open Font License.
 
 If you use this, cite the software and the data:
 
