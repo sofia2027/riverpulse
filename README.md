@@ -6,6 +6,7 @@
 
 **GloFAS river discharge animations for any river network.**
 
+[![PyPI](https://img.shields.io/pypi/v/riverpulse?style=flat-square&label=PyPI&color=1E6FA8)](https://pypi.org/project/riverpulse/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1E6FA8?style=flat-square)](https://www.python.org/)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-1E6FA8?style=flat-square)](https://github.com/sofia2027/riverpulse/blob/main/LICENSE)
 [![GloFAS v4 reanalysis](https://img.shields.io/badge/GloFAS-v4%20reanalysis-E35E30?style=flat-square)](https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical)
@@ -69,11 +70,10 @@ and Switzerland the same way, in a square frame because it is wider than it is t
 ## Installing
 
 ```bash
-pip install https://github.com/sofia2027/riverpulse/archive/refs/heads/main.zip
+pip install riverpulse
 ```
 
-Python 3.10 or newer. You do not need Git for this. riverpulse is not on PyPI yet, so
-`pip install riverpulse` does not get you this package.
+Python 3.10 or newer.
 
 ## Credentials
 

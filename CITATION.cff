@@ -10,7 +10,7 @@ authors:
   - family-names: Lazar
     given-names: Sofia
     orcid: "https://orcid.org/0000-0002-4452-1014"
-version: 0.1.0
+version: 0.1.1
 date-released: "2026-12-24"
 license: MIT
 repository-code: "https://github.com/sofia2027/riverpulse"

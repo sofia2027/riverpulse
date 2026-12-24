@@ -37,6 +37,12 @@ def test_citation_cff_parses_and_matches_the_code():
     assert len(cff["references"]) == 3
 
 
+def test_the_package_on_pypi_has_the_same_version_as_the_code():
+    """PyPI never takes a version twice, so a forgotten number cannot be put right there."""
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'version = "{riverpulse.__version__}"' in pyproject.splitlines()
+
+
 def test_bibtex_has_one_entry_per_reference():
     assert riverpulse.citation(fmt="bibtex").count("@") == 4
 
