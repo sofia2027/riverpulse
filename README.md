@@ -60,8 +60,8 @@ to `fetch()` if you would rather choose.
 
 </div>
 
-A film is one frame per day of the year at 30 fps: ribbon height is discharge, colour is
-how that reach is running against its own median. The same five lines produced
+A film has two frames for every day of the year, at 30 fps: ribbon height is discharge,
+colour is how that reach is running against its own median. The same five lines produced
 [Namibia](https://github.com/sofia2027/riverpulse/blob/main/docs/acceptance/na_2025-03-22.png) and
 [Botswana](https://github.com/sofia2027/riverpulse/blob/main/docs/acceptance/bw_2025.png) without a hand-tuned number between them,
 and Switzerland the same way, in a square frame because it is wider than it is tall.
@@ -205,13 +205,18 @@ Please read these before publishing anything made with this package.
 
 - **GloFAS is a global model.** It is not a measurement. Anyone using it for real work
   should validate it against gauge records for their own catchment. This package shows
-  what the model says and reports how well each reach matched; it does not validate.
+  what the model says and reports how well each reach matched; it does not validate. A river
+  can be far off: in South Africa's Breede, near Swellendam, version 4.0 has 3 m³/s on
+  average in 2025. HydroRIVERS, another estimate, has 55 for the natural flow of 1971 to
+  2000.
 - **The values are 24-hour means.** An instantaneous flood peak can be several times the
   daily mean, so compare these numbers with the daily-mean column of a gauge record, never
   with a recorded peak.
-- **No transmission loss.** The routing has no channel-bed infiltration, so a flood sent
-  down a sand river never soaks away. Measured across Namibia's seven ephemeral coastal
-  basins, not one showed a declining flood peak. `rp.check.report(p)` reports the peak
+- **No transmission loss in version 4.0.** Its routing has no channel-bed infiltration, so a
+  flood sent down a sand river never soaks away. Measured across Namibia's seven ephemeral
+  coastal basins, not one showed a declining flood peak. Version 5.0
+  [adds transmission losses](https://global-flood.emergency.copernicus.eu/news/252-the-new-copernicus-glofas-v50-hydrological-reanalysis-has-been-released/),
+  but has not been tested here. `rp.check.report(p)` reports the peak
   profile for your area and for each of its largest basins separately, and says what it
   actually sees rather than reaching for a verdict.
 - **One river file per area.** HydroRIVERS comes in nine files, split by river basin rather
@@ -219,12 +224,13 @@ Please read these before publishing anything made with this package.
   riverpulse picks the file from the shape of the area. An area across two of them, such as
   Canada or Kazakhstan, gets the rivers of the larger part and a warning.
 - **The reanalysis starts in 1979.** Earlier events are unavailable.
-- **A film of year Y runs 1 January Y to 30 December Y.** GloFAS labels each 24-hour mean
-  with the end of its window, so the values stamped 2 January describe 1 January, and the
-  package shifts them back. Verified against a real download: a request for 2024 returns
-  `valid_time` 2024-01-02 to 2024-12-31. The last day of the year is therefore missing,
-  because its mean is stamped 1 January of the following year; getting it would mean
-  downloading the next year as well. Pass `months=[...]` for a specific window.
+- **A film of 2024 ends on 30 December.** GloFAS labels each 24-hour mean with the end of its
+  window, so the values stamped 2 January describe 1 January, and the package shifts them
+  back. The last day of a year is stamped 1 January of the next one. A request for the year
+  brings it along: checked with real downloads of version 4.0 for 1988, 1993, 2003 to 2023 and
+  2025. For 2024, version 4.0 does not have it. A file downloaded before Copernicus had added
+  the last day is a day short too, like the South African example in `notebooks/`. Pass
+  `months=[...]` for a specific window.
 - **System version 4_0 is pinned** so results stay comparable between runs. GloFAS v5.0
   exists and has not been tested here; `rp.fetch(..., system_version="5_0")` to try it.
 
