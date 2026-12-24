@@ -1,6 +1,8 @@
 """Task 2: an Area comes from a country name or from the user's own file."""
 import pathlib
+import shutil
 import warnings
+import zipfile
 
 import geopandas as gpd
 import pytest
@@ -153,3 +155,74 @@ def test_a_very_small_area_is_allowed():
 def test_the_file_name_is_the_default_area_name():
     a = riverpulse.area(file=FIX / "tiny_catchment.geojson")
     assert a.name == "tiny_catchment"
+
+
+# ---------------------------------------------------------------- a study area as people send it
+
+def shapefile(folder, name="swakop"):
+    """The five files of a shapefile, in metres (UTM 33S), as a GIS writes them."""
+    folder.mkdir(parents=True, exist_ok=True)
+    outline = Polygon([(14.6, -22.2), (16.9, -21.7), (17.6, -22.3), (16.8, -23.2), (14.5, -22.8)])
+    gpd.GeoDataFrame(geometry=[outline], crs=4326).to_crs(32733).to_file(folder / f"{name}.shp")
+    return folder
+
+
+def zipped(folder, inside="", skip=()):
+    """The files of a folder in a zip, below the folder `inside`."""
+    out = folder.with_suffix(".zip")
+    with zipfile.ZipFile(out, "w") as z:
+        for f in sorted(folder.iterdir()):
+            if f.suffix not in skip:
+                z.write(f, inside + f.name)
+    return out
+
+
+@pytest.mark.parametrize("inside", ["", "My area/", "Export 2026/GIS/"])
+def test_a_zipped_shapefile_is_read_wherever_it_is_in_the_zip(tmp_path, inside):
+    a = riverpulse.area(file=zipped(shapefile(tmp_path / "from a colleague"), inside))
+    assert a.name == "swakop"
+    assert a.bbox == pytest.approx((14.5, -23.2, 17.6, -21.7), abs=1e-3)
+
+
+def test_a_folder_with_a_shapefile_in_it_is_read(tmp_path):
+    assert riverpulse.area(file=shapefile(tmp_path / "upload")).name == "swakop"
+
+
+def test_a_folder_with_a_zip_in_it_is_read(tmp_path):
+    zipped(shapefile(tmp_path / "upload" / "parts"), "My area/").replace(tmp_path / "upload" / "a.zip")
+    shutil.rmtree(tmp_path / "upload" / "parts")
+    assert riverpulse.area(file=tmp_path / "upload").name == "swakop"
+
+
+def test_the_extra_files_a_mac_puts_in_a_zip_are_ignored(tmp_path):
+    f = zipped(shapefile(tmp_path / "mac"), "My area/")
+    with zipfile.ZipFile(f, "a") as z:
+        z.writestr("__MACOSX/My area/._swakop.shp", b"not a shapefile")
+    assert riverpulse.area(file=f).name == "swakop"
+
+
+def test_a_shapefile_without_its_other_parts_says_which_one_is_missing(tmp_path):
+    folder = shapefile(tmp_path / "parts")
+    f = zipped(folder, skip=(".shx", ".dbf", ".prj"))
+    (folder / "swakop.shx").unlink()
+    for incomplete in (f, folder, folder / "swakop.shp"):
+        with pytest.raises(ValueError, match="swakop.shx"):
+            riverpulse.area(file=incomplete)
+
+
+def test_a_zip_with_two_outlines_is_refused_and_names_them(tmp_path):
+    folder = shapefile(shapefile(tmp_path / "two", "north"), "south")
+    with pytest.raises(ValueError, match="north.shp, south.shp"):
+        riverpulse.area(file=zipped(folder))
+
+
+@pytest.mark.parametrize("name", ["notes.zip", "notes.txt", "notes.csv"])
+def test_a_file_without_an_outline_says_what_is_expected(tmp_path, name):
+    f = tmp_path / name
+    if f.suffix == ".zip":
+        with zipfile.ZipFile(f, "w") as z:
+            z.writestr("readme.txt", "hello")
+    else:
+        f.write_text("station,flow\nSwakop,12\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=f"{name}.*shapefile"):
+        riverpulse.area(file=f)

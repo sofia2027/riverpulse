@@ -10,12 +10,14 @@ import difflib
 import functools
 import pathlib
 import warnings
+import zipfile
 from dataclasses import dataclass
 from typing import Any
 
 import geopandas as gpd
 import numpy as np
 import shapely
+from pyogrio.errors import DataSourceError
 
 _DATA = pathlib.Path(__file__).resolve().parent / "data"
 
@@ -144,21 +146,66 @@ def _from_country(country: str) -> Area:
     raise ValueError(f"no country called {country!r}.{hint}")
 
 
+_OUTLINES = {".shp", ".gpkg", ".geojson", ".json", ".kml", ".kmz", ".gml", ".fgb"}
+
+
+def _outline_in(path: pathlib.Path) -> tuple[str, str]:
+    """(what to open, its file name) for a file, or for the one outline in a zip or folder.
+
+    A shapefile is several files, so people send it as a zip, and zipping a folder puts that
+    folder inside. GDAL only looks at the top of a zip, so the file is looked up here.
+    """
+    if path.suffix.lower() == ".zip" and zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            root, names, kinds = f"/vsizip/{path.resolve().as_posix()}", z.namelist(), _OUTLINES
+    elif path.is_dir():
+        root, kinds = path.as_posix(), _OUTLINES | {".zip"}
+        names = [p.relative_to(path).as_posix() for p in path.rglob("*")]
+    else:
+        root, names, kinds = path.parent.as_posix(), [p.name for p in path.parent.iterdir()], None
+
+    def is_outline(n):
+        p = pathlib.PurePosixPath(n)        # macOS adds a "._" file for each real one
+        return p.suffix.lower() in kinds and not p.name.startswith(".")
+
+    found = sorted(filter(is_outline, names)) if kinds else [path.name]
+    if not found:
+        return str(path), path.name         # GDAL may know it, a zipped .gdb for example
+    if len(found) > 1:
+        raise ValueError(f"{path.name} holds {len(found)} outlines: {', '.join(found)}. "
+                         "Leave only the one you want.")
+    if path.is_dir() and found[0].lower().endswith(".zip"):
+        return _outline_in(path / found[0])
+    stem, suffix = pathlib.PurePosixPath(found[0]).stem, found[0][-4:].lower()
+    if suffix == ".shp" and f"{found[0][:-4]}.shx".lower() not in {n.lower() for n in names}:
+        raise ValueError(
+            f"{stem}.shp is only one part of a shapefile, and {stem}.shx is missing. Keep all "
+            "its parts together (.shp, .shx, .dbf and .prj), or put them in one .zip.")
+    return f"{root}/{found[0]}", pathlib.PurePosixPath(found[0]).name
+
+
 def _from_file(path: pathlib.Path, name: str | None) -> Area:
     if not path.exists():
         raise FileNotFoundError(f"no such file: {path}")
-    g = gpd.read_file(path)
+    source, file_name = _outline_in(path)
+    try:
+        g = gpd.read_file(source)
+    except DataSourceError:
+        g = None
+    if not isinstance(g, gpd.GeoDataFrame):     # a table without shapes is a plain DataFrame
+        raise ValueError(f"{file_name}: there is no outline in it that riverpulse can read. It "
+                         "takes a shapefile, GeoPackage, GeoJSON or KML, also inside a .zip.")
     if g.crs is None:
         raise ValueError(
-            f"{path.name} has no coordinate reference system, so riverpulse cannot place it. "
+            f"{file_name} has no coordinate reference system, so riverpulse cannot place it. "
             "Set one on the file (for a shapefile that is the .prj) and try again."
         )
     g = g.to_crs(4326)
     geom = g.geometry.union_all()
     if geom.is_empty:
-        raise ValueError(f"{path.name} contains no geometry")
-    return Area(name=name or path.stem, geometry=geom,
-                continent_code=_river_file(geom, name or path.stem))
+        raise ValueError(f"{file_name} contains no geometry")
+    name = name or pathlib.PurePath(file_name).stem
+    return Area(name=name, geometry=geom, continent_code=_river_file(geom, name))
 
 
 def area(country: str | None = None, file: str | pathlib.Path | None = None,
@@ -168,9 +215,9 @@ def area(country: str | None = None, file: str | pathlib.Path | None = None,
     >>> area(country="Namibia")
     >>> area(file="my_basin.geojson", name="Kuiseb")
 
-    A file may be anything geopandas reads — shapefile, GeoPackage, GeoJSON. All of its
-    features are merged into one area. It must carry a CRS; a file without one is refused
-    rather than guessed at.
+    A file may be anything geopandas reads — shapefile, GeoPackage, GeoJSON, KML — or a zip
+    or folder with one such file in it. All of its features are merged into one area. It must
+    carry a CRS; a file without one is refused rather than guessed at.
     """
     if (country is None) == (file is None):
         raise ValueError("pass exactly one of country= or file=")
