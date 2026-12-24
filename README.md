@@ -69,11 +69,11 @@ and Switzerland the same way, in a square frame because it is wider than it is t
 ## Installing
 
 ```bash
-pip install "git+https://github.com/sofia2027/riverpulse"
+pip install https://github.com/sofia2027/riverpulse/archive/refs/heads/main.zip
 ```
 
-Python 3.10 or newer. riverpulse is not on PyPI yet, so `pip install riverpulse` does not
-get you this package.
+Python 3.10 or newer. You do not need Git for this. riverpulse is not on PyPI yet, so
+`pip install riverpulse` does not get you this package.
 
 ## Credentials
 
