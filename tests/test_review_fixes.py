@@ -165,9 +165,11 @@ def test_save_and_load_keeps_every_match_counter(tmp_path):
     p = prepared()
     p.report.n_snap_rejected = 7
     p.report.n_rescale_refused = 3
+    p.report.n_main_kept = 5
     p.save(tmp_path / "r.npz")
     q = riverpulse.prepare.load(tmp_path / "r.npz")
     assert q.report.n_snap_rejected == 7 and q.report.n_rescale_refused == 3
+    assert q.report.n_main_kept == 5
 
 
 # I14 ------------------------------------------------------------------------

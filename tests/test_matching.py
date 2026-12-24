@@ -69,15 +69,66 @@ def test_both_thresholds_are_parameters():
 def test_the_series_is_rescaled_when_the_cell_is_off_by_more_than_two():
     # ratio 5: the grid under-resolving a small stream, which is what rescaling is for.
     # The original used ratio 100, which is a failed match, not an undersized cell.
-    s, rep = series_for(reach(dis_av=5.0, upland=5000), grid_with_channel(mean=1.0))
+    s, rep = series_for(reach(dis_av=5.0, upland=300), grid_with_channel(mean=1.0))
     assert s.mean() == pytest.approx(5.0, rel=0.1)
     assert rep.n_rescaled == 1 and rep.n_rescale_refused == 0
 
 
 def test_the_rescale_also_corrects_a_cell_that_is_too_large():
-    s, rep = series_for(reach(dis_av=2.0, upland=5000), grid_with_channel(mean=10.0))
+    s, rep = series_for(reach(dis_av=2.0, upland=300), grid_with_channel(mean=10.0))
     assert s.mean() == pytest.approx(2.0, rel=0.1)
     assert rep.n_rescaled == 1
+
+
+# ---------------------------------------------------------------- main channels keep GloFAS
+# Rescaling is for streams the 5 km grid cannot hold. A main channel it does hold, so there
+# the difference from HydroRIVERS' 1971-2000 mean is what the model has to say.
+
+def test_a_main_channel_keeps_the_models_own_flow():
+    """The Miami River. HydroRIVERS drains 7,547 km2 of the Everglades through it and expects
+    73 m3/s, GloFAS has 9 there. Stretching one to the other made a flood of 603 m3/s."""
+    s, rep = series_for(reach(dis_av=73.4, upland=7547), grid_with_channel(mean=8.6))
+    assert s.mean() == pytest.approx(8.6, rel=0.01)
+    assert rep.n_rescaled == 0
+
+
+def test_a_flood_year_is_not_flattened_to_an_average_one():
+    """The James River, South Dakota, in 2019: 167 m3/s in GloFAS, 205 at the gauge, against
+    36 in HydroRIVERS. A record year can be nearly five times the average."""
+    s, _ = series_for(reach(dis_av=36.4, upland=50_978), grid_with_channel(mean=167.4))
+    assert s.mean() == pytest.approx(167.4, rel=0.01)
+
+
+@pytest.mark.parametrize("river,dis_av,upland,neighbour", [
+    ("the Chobe, where it meets the Zambezi", 47.5, 155_286, 603.9),
+    ("Kanab Creek, where it meets the Colorado", 8.8, 6_100, 293.0),
+    ("a stream beside the Kunene", 0.11, 300, 3.2)])
+def test_a_side_river_does_not_carry_the_flood_of_the_river_it_meets(river, dis_av, upland, neighbour):
+    """One 5 km cell can hold both rivers, and then it has the flow of the bigger one."""
+    s, rep = series_for(reach(dis_av=dis_av, upland=upland), grid_with_channel(mean=neighbour))
+    assert s.mean() == pytest.approx(dis_av, rel=0.01)
+    assert (rep.n_rescaled, rep.n_main_kept, rep.n_rescale_refused) == (1, 0, 0)
+
+
+def test_a_main_channel_is_known_by_its_catchment_not_its_flow():
+    """A dry-country river with 5,000 km2 upstream fills 200 cells however little it carries."""
+    s, _ = series_for(reach(dis_av=5.0, upland=5000), grid_with_channel(mean=1.0))
+    assert s.mean() == pytest.approx(1.0, rel=0.01)
+
+
+def test_the_same_limit_decides_what_is_snapped_and_what_is_rescaled():
+    from riverpulse.prepare import series_from_cells
+    g, r = grid_with_channel(mean=1.0), reach(dis_av=5.0, upland=500)
+    cells, rep = match_on(g, r, main_upland=100.0)
+    assert series_from_cells(r, g.q, cells, rep).mean() == pytest.approx(1.0, rel=0.01)
+
+
+def test_the_report_counts_main_channels_far_from_their_hydrorivers_mean():
+    g = grid_with_channel(mean=10.0)
+    _, apart = series_for(reach(dis_av=73.4, upland=7547), g)
+    _, close = series_for(reach(dis_av=12.0, upland=7547), g)
+    assert (apart.n_main_kept, close.n_main_kept) == (1, 0)
+    assert "1 main channel" in apart.summary()
 
 
 def test_a_snapped_reach_is_never_rescaled():

@@ -20,6 +20,24 @@ upstream is a main channel whatever HydroRIVERS says, so it snaps to the model's
 channel; a reach with a small catchment genuinely carries almost nothing, so it is left
 alone. Snapping every weak reach -- the first attempt at this -- put 333 m3/s in a 118 km2
 Hoarusib headwater by grabbing a main stem's hydrograph from 15 km away.
+
+THE SIZE OF THE FLOW
+
+A 5 km cell holds more than one small stream, so a reach below MAIN_UPLAND takes the shape of
+its cell's year and the size of its own HydroRIVERS mean. A main channel keeps the model's
+flow as it is. HydroRIVERS gives natural flow averaged over 1971-2000, and scaling main
+channels to that put 603 m3/s in the Miami River, where GloFAS peaks at 71, and made every
+wet or dry year an average one.
+
+The exception, at any size, is a cell with more than NEIGHBOUR times the reach's own mean.
+That is a bigger river passing by: the Chobe drew the Zambezi's 604 m3/s and Kanab Creek the
+Colorado's 293. GloFAS's own catchment map agrees. Up to five times too large, four cells in
+five are on the right river; beyond that, one in five. Such a cell is always scaled down.
+
+Checked against US river gauges for 2019 and 2025, at the 490 gauged main channels that
+scaling would have changed: the model's own flow is nearer to the gauge in 76% of cases, and
+typically misses the year's mean by a factor of 1.6, against 2.9 when scaled. Below 1,000 km2
+the two come out even.
 """
 from __future__ import annotations
 
@@ -45,6 +63,7 @@ SEARCH = 2              # cells either side of the midpoint
 DIST_PENALTY = 0.08     # cost per cell of distance, as in the reference projects
 RESCALE_LO, RESCALE_HI = 0.5, 2.0
 RESCALE_CAP = 20.0      # beyond this the cell is not undersized, the match has failed
+NEIGHBOUR = 5.0         # a cell this many times too large is on a bigger river next door
 SNAP_CAP = 10.0         # a snapped cell may not exceed this times the reach's expected flow
 SNAP_MIN_FRAC = 0.25    # ... and must carry at least this share of the window's best cell
 _FLOOR = 1e-3
@@ -61,6 +80,8 @@ class MatchReport:
     n_dead: int
     n_snap_rejected: int = 0
     n_rescale_refused: int = 0
+    n_main_kept: int = 0
+    main_upland: float = MAIN_UPLAND
     specific_q: float | None = None
     snapped: "np.ndarray | None" = None
     cell_mean: "np.ndarray | None" = None
@@ -78,6 +99,7 @@ class MatchReport:
             f"reach's catchment\n"
             f"  {self.n_rescaled:,} ({pct(self.n_rescaled)}) were rescaled to the reach's own "
             f"mean flow, and {self.n_rescale_refused:,} were too far off to rescale\n"
+            f"    {self.n_main_kept:,} main channels were off as well, and keep the model's own flow\n"
             f"  {self.n_dead:,} ({pct(self.n_dead)}) landed on dead cells -- ones the model "
             f"keeps at zero all year, which is a matching failure, not a dry river"
         )
@@ -217,7 +239,8 @@ def match_cells(reaches, q, lat, lon, search: int = SEARCH, weak_flow: float = W
     report = MatchReport(
         n_reaches=len(reaches), n_no_target=int(no_target.sum()),
         n_snapped=int(snapped_ok.sum()), n_rescaled=0, n_dead=int(dead.sum()),
-        n_snap_rejected=int(snap_blocked.sum()), specific_q=specific_q,
+        n_snap_rejected=int(snap_blocked.sum()), main_upland=float(main_upland),
+        specific_q=specific_q,
         snapped=snapped_ok, cell_mean=flat_mean[best],
     )
     return best, report
@@ -227,27 +250,34 @@ def series_from_cells(reaches, q, cells, report: MatchReport,
                       weak_flow: float = WEAK_FLOW, cap: float = RESCALE_CAP) -> np.ndarray:
     """Daily discharge per reach, rescaled where the chosen cell is the wrong size.
 
-    A cell within a factor of `cap` but outside [0.5, 2] of the reach's own long-term mean
-    is the 5 km grid failing to resolve a small stream: keep its shape, correct its
-    magnitude. Beyond `cap` the match itself has failed, and multiplying a dry cell's
-    numerical noise by 50,000 would produce a series with the right mean and no meaning,
-    so it is left alone and counted. Snapped reaches are never rescaled, which is read from
-    the report rather than re-derived, so the two calls cannot disagree about weak_flow.
+    A cell outside [0.5, 2] of a small stream's own long-term mean is the 5 km grid failing
+    to resolve it: keep its shape, correct its magnitude. The grid does resolve a main
+    channel, so there the model's flow stands, unless the cell is more than NEIGHBOUR times
+    too large and so belongs to a bigger river, which no reach should carry.
+
+    A cell more than `cap` times too small means the match itself has failed, and multiplying
+    a dry cell's numerical noise by 50,000 would produce a series with the right mean and no
+    meaning, so it is left alone and counted. Snapped reaches are never rescaled. That, and
+    main_upland, are read from the report rather than re-derived, so the two calls cannot
+    disagree about either.
     """
     q = _clean(q)
     series = q.reshape(len(q), -1)[:, cells].T.astype(np.float32).copy()
     dis = np.asarray(reaches["DIS_AV_CMS"].values, float)
     dis = np.where(np.isfinite(dis), dis, 0.0)
     snapped = report.snapped if report.snapped is not None else np.zeros(len(dis), bool)
+    main = np.asarray(reaches["UPLAND_SKM"].values, float) >= report.main_upland
     cell_mean = series.mean(1)
     alive = cell_mean > 0
     ratio = np.divide(dis, np.maximum(cell_mean, 1e-12), out=np.zeros_like(dis), where=alive)
     off = ((ratio < RESCALE_LO) | (ratio > RESCALE_HI)) & alive & (dis >= weak_flow) & ~snapped
-    refused = off & ((ratio > cap) | (ratio < 1.0 / cap))
-    rescale = off & ~refused
+    refused = off & (ratio > cap)
+    kept = off & ~refused & main & (ratio >= 1.0 / NEIGHBOUR)
+    rescale = off & ~refused & ~kept
     series[rescale] *= ratio[rescale, None].astype(np.float32)
     report.n_rescaled = int(rescale.sum())
     report.n_rescale_refused = int(refused.sum())
+    report.n_main_kept = int(kept.sum())
     return series
 
 
@@ -428,7 +458,7 @@ def load(path) -> Prepared:
     r = dict(meta["report"])
     rep = MatchReport(**{k: r.get(k, 0) for k in
                          ("n_reaches", "n_no_target", "n_snapped", "n_rescaled", "n_dead",
-                          "n_snap_rejected", "n_rescale_refused")})
+                          "n_snap_rejected", "n_rescale_refused", "n_main_kept")})
     out = Prepared(q=z["q"], dates=[str(d) for d in z["dates"]],
                    reaches=gpd.read_file(p.with_suffix(".gpkg")), frame=frame_obj, report=rep,
                    seg_a=z["seg_a"], seg_b=z["seg_b"], seg_owner=z["seg_owner"],
@@ -446,6 +476,11 @@ def prepare(bundle, min_upland: float | None = None, reference="median", eps: fl
     `min_upland` drops reaches below that catchment size. It is a second, tighter filter
     on top of whatever `fetch()` already applied, so the same downloaded network can be
     drawn at several densities without fetching again.
+
+    `main_upland` is the catchment, in km2, from which a reach counts as a main channel. Main
+    channels show the flow GloFAS gives them, unless their cell is on a bigger river next
+    door. Smaller streams are scaled to their own mean flow in HydroRIVERS where the 5 km
+    grid is off by more than two.
     """
     # Never filter the caller's bundle in place: prepare(b, min_upland=1000) followed by
     # prepare(b, min_upland=100) would then draw from the already-thinned network and
