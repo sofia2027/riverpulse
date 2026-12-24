@@ -1,7 +1,7 @@
 """The area a river pulse covers: a country, or the user's own shapefile.
 
 Everything downstream is derived from an Area — the projection, the frame, which
-HydroRIVERS continent to download, which GloFAS window to request. The two ways in are
+HydroRIVERS file to download, which GloFAS window to request. The two ways in are
 a country name and a file, and they are mutually exclusive.
 """
 from __future__ import annotations
@@ -14,22 +14,23 @@ from dataclasses import dataclass
 from typing import Any
 
 import geopandas as gpd
+import numpy as np
+import shapely
 
 _DATA = pathlib.Path(__file__).resolve().parent / "data"
 
-# HydroRIVERS ships one file per region. Natural Earth's CONTINENT maps onto those codes,
-# except that Asia is split: everything west of 60 E is in the Asia file, everything east
-# of it is in the Siberia file.
-_CONTINENT_CODES = {
-    "Africa": "af", "Europe": "eu", "North America": "na", "South America": "sa",
-    "Oceania": "au", "Seven seas (open ocean)": "au", "Antarctica": "ar",
-}
-_ASIA_SPLIT_LON = 60.0
+SPLIT_SHARE = 0.10      # an area with more of its ground than this in a second file is warned about
 
 
 @functools.lru_cache(maxsize=1)
 def _countries() -> gpd.GeoDataFrame:
     return gpd.read_file(_DATA / "ne_countries.gpkg")
+
+
+@functools.lru_cache(maxsize=1)
+def _river_files() -> gpd.GeoDataFrame:
+    """The part of the world each HydroRIVERS file covers; see tools/build_regions.py."""
+    return gpd.read_file(_DATA / "hydrorivers_regions.geojson").set_index("region")
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class Area:
 
     name: str
     geometry: Any
-    continent_code: str
+    continent_code: str     # the HydroRIVERS file: af, ar, as, au, eu, gr, na, sa or si
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -58,10 +59,39 @@ class Area:
                 f"HydroRIVERS region {self.continent_code!r})")
 
 
-def _continent_code(continent: str | None, lon: float) -> str:
-    if continent == "Asia":
-        return "si" if lon >= _ASIA_SPLIT_LON else "as"
-    return _CONTINENT_CODES.get(continent or "", "af")
+def _ground(geoms) -> np.ndarray:
+    """Relative ground area of lon/lat shapes, without counting 70 N three times over."""
+    def equal_area(xy):
+        return np.c_[xy[:, 0], np.degrees(np.sin(np.radians(xy[:, 1])))]
+    return shapely.area(shapely.transform(geoms, equal_area))
+
+
+def _river_file(geom, name: str) -> str:
+    """Code of the HydroRIVERS file that holds the largest part of an area.
+
+    HydroRIVERS divides the world by river basin, so this cannot be read off a continent or
+    a country: Arabia and Iran are in the Europe file, Sumatra is in the Australia file, and
+    Russia is shared by three. The shape itself is laid over the outline of the files.
+    """
+    files = _river_files()
+    parts = shapely.get_parts(shapely.make_valid(geom))     # an outline may cross itself
+    regions = files.geometry.to_numpy()[:, None]
+    ground = _ground(shapely.intersection(regions, parts)).sum(axis=1)
+    if not ground.any():        # points and lines cover no ground, so give them a sliver
+        ground = _ground(shapely.intersection(regions, shapely.buffer(parts, 1e-6))).sum(axis=1)
+    if not ground.any():
+        raise ValueError(f"{name}: these coordinates are not on the globe. Longitude has to "
+                         "run from -180 to 180 and latitude from -90 to 90.")
+    share = ground / ground.sum()
+    order = np.argsort(-share)
+    code, rest = str(files.index[order[0]]), 1.0 - share[order[0]]
+    if rest > SPLIT_SHARE:
+        others = ", ".join(repr(files.index[i]) for i in order[1:] if share[i] > 0.01)
+        warnings.warn(
+            f"{name}: the rivers are read from one HydroRIVERS file, {code!r}. About {rest:.0%} "
+            f"of the area is in {others} instead, so rivers will be missing there. Pass that "
+            "part as an area of its own if you need them.", UserWarning, stacklevel=4)
+    return code
 
 
 def _mainland(geom, reach_deg: float = 5.0):
@@ -107,7 +137,7 @@ def _from_country(country: str) -> Area:
                     f"{'y' if len(dropped) == 1 else 'ies'} left out of the frame. "
                     "Pass the area as a file if you need them.", UserWarning, stacklevel=3)
             return Area(name=str(row["NAME"]), geometry=geom,
-                        continent_code=_continent_code(row.get("CONTINENT"), geom.centroid.x))
+                        continent_code=_river_file(geom, str(row["NAME"])))
     names = sorted(set(g["NAME"]) | set(g["NAME_LONG"]))
     close = difflib.get_close_matches(country, names, n=4, cutoff=0.5)
     hint = f" Did you mean: {', '.join(close)}?" if close else ""
@@ -128,7 +158,7 @@ def _from_file(path: pathlib.Path, name: str | None) -> Area:
     if geom.is_empty:
         raise ValueError(f"{path.name} contains no geometry")
     return Area(name=name or path.stem, geometry=geom,
-                continent_code=_continent_code(None, geom.centroid.x))
+                continent_code=_river_file(geom, name or path.stem))
 
 
 def area(country: str | None = None, file: str | pathlib.Path | None = None,

@@ -40,6 +40,12 @@ def test_hydrorivers_on_an_area_with_no_reaches_raises_helpfully(local_rivers):
         sources.hydrorivers(area_from_bbox((0.0, 0.0, 0.01, 0.01)), min_upland=100)
 
 
+def test_the_no_reaches_error_says_which_river_file_was_read(local_rivers):
+    """Next to a border between two files, "lower min_upland" alone is the wrong advice."""
+    with pytest.raises(ValueError, match="'af'"):
+        sources.hydrorivers(area_from_bbox((0.0, 0.0, 0.01, 0.01)), min_upland=100)
+
+
 def test_hydrorivers_refuses_an_area_above_the_reach_ceiling(local_rivers, monkeypatch):
     monkeypatch.setattr(sources, "REACH_CEILING", 5)
     with pytest.raises(ValueError, match="min_upland"):

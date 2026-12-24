@@ -26,7 +26,7 @@ classifiers = [
 ]
 dependencies = [
   "numpy>=1.24",
-  "geopandas>=0.14",
+  "geopandas>=1.0",
   "shapely>=2.0",
   "pyproj>=3.4",
   "xarray>=2023.1",

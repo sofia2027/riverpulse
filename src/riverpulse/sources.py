@@ -180,7 +180,7 @@ def _hydrorivers_search_dirs() -> list[pathlib.Path]:
 
 
 def _hydrorivers_zip(code: str, progress=None) -> pathlib.Path:
-    """The HydroRIVERS archive for a continent, downloaded once (about 108 MB).
+    """The HydroRIVERS archive for one region, downloaded once (about 108 MB).
 
     Looked for in the cache first, then in any folder named by RIVERPULSE_HYDRORIVERS,
     then downloaded. The second step matters on a locked-down network, and for anyone who
@@ -236,7 +236,8 @@ def hydrorivers(area: Area, min_upland: float | None = None, progress=None):
         r = r[~r.geometry.is_empty]
     if not len(r):
         raise ValueError(
-            f"no river reaches of at least {min_upland:g} km2 in {area.name!r}. "
+            f"no river reaches of at least {min_upland:g} km2 in {area.name!r}, looking in "
+            f"the HydroRIVERS file {code!r}. "
             "Lower min_upland, or check the area covers a drainage network."
         )
     if len(r) > REACH_CEILING:

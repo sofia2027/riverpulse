@@ -1,6 +1,6 @@
 """Where downloaded inputs live between runs.
 
-GloFAS queues are slow and HydroRIVERS is about 108 MB per continent, so nothing is
+GloFAS queues are slow and HydroRIVERS is about 108 MB per region, so nothing is
 fetched twice. The location follows the platform's convention and can be pointed
 elsewhere with RIVERPULSE_CACHE.
 """
