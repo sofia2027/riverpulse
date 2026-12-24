@@ -79,14 +79,49 @@ def _glofas_target(area: Area, year: int, months, system_version: str) -> pathli
     return cache.subdir("glofas") / f"{_slug(area.name)}_{int(year)}_{digest}.nc"
 
 
+def _sent_before(url: str, key: str, request: dict) -> str | None:
+    """The id of this same request, if the account sent it earlier and it is of use still."""
+    from ecmwf.datastores import Client
+    from requests import HTTPError, RequestException
+
+    store = Client(url=url, key=key, maximum_tries=1)
+    try:
+        jobs = store.get_jobs(limit=20, sortby="-created",
+                              status=["accepted", "running", "successful"]).json["jobs"]
+        for job in jobs:
+            if job["processID"] != DATASET:
+                continue
+            found = store.get_remote(job["jobID"])
+            if found.request != request:
+                continue
+            try:
+                if job["status"] == "successful":
+                    found.get_results()
+            except HTTPError:           # results are kept for some days only
+                continue
+            return job["jobID"]
+    except RequestException:            # then ask for it afresh, which says what is wrong
+        pass
+    return None
+
+
 def _retrieve(request: dict, target: pathlib.Path) -> None:
-    """Submit to the data store and download. Replaced in tests; the only network call."""
+    """Get one file from the data store. Replaced in tests; the only call to Copernicus.
+
+    The queue there can take more than an hour. A request that was sent by a session that
+    has ended since is picked up where it is, instead of waiting at the back of the queue.
+    """
     import cdsapi
 
     from .auth import credentials
 
     url, key = credentials()
-    cdsapi.Client(url=url, key=key).retrieve(DATASET, request).download(str(target))
+    store = cdsapi.Client(url=url, key=key).client
+    earlier = _sent_before(url, key, request)
+    job = store.get_remote(earlier) if earlier else store.submit(DATASET, request)
+    part = target.with_suffix(".part")
+    job.download(str(part))
+    part.replace(target)
 
 
 def glofas(area: Area, year: int, months=None, system_version: str = "4_0",
