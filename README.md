@@ -24,7 +24,9 @@ running against its own normal.
 **Never used Python? [Open the notebook in Google Colab](https://colab.research.google.com/github/sofia2027/riverpulse/blob/main/notebooks/riverpulse.ipynb)** and click ▶ on
 each box, from top to bottom. You get a map of any day, a film of the whole year and the
 year of a single river, with Namibia in 2025 as the example. A Google account is all you
-need: nothing to install, and no Copernicus account.
+need for that: nothing to install, and no Copernicus account. The last part does the same
+for any other country, or for a study area you upload. It asks you to sign in to
+Copernicus first, which is free, and shows you how.
 
 Built out of eighteen hand-made versions of the same thing, for South Africa, Namibia,
 Germany, the USA, Saudi Arabia, Israel, France, the DRC and others.
@@ -88,8 +90,25 @@ Climate Data Store many people already use for ERA5.
    ```
 
 If that file already points at the CDS for ERA5, pass the EWDS token for the session
-instead: `rp.auth(url="https://ewds.climate.copernicus.eu/api", key="...")`. Nothing is
-written to disk by this package.
+instead: `rp.auth(key="...")`. Nothing is written to disk by this package.
+
+`rp.auth(check=True)` asks Copernicus whether it knows the token and whether you have
+accepted the licence, before anything is downloaded.
+
+Copernicus puts every request in a queue. A year of data can be there in three minutes or
+take more than an hour. If your session ends in the meantime, ask for the same area and
+year again: riverpulse finds the request in your account and waits for it, instead of
+sending a new one.
+
+## Your own study area
+
+```python
+area = rp.area(file="my_catchment.zip", name="My catchment")
+```
+
+It takes a shapefile, GeoPackage, GeoJSON or KML. A shapefile is several files, so a `.zip`
+of it or the folder it is in will do. GloFAS has one value for every 5 km or so, which makes
+areas of 50 km and more the most rewarding.
 
 ## On a corporate network
 

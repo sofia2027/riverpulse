@@ -1,19 +1,21 @@
-"""The Colab notebook, run from top to bottom. No network, small pictures, a short film."""
+"""The Colab notebook, run as a visitor would. No network, small pictures, a short film."""
 import pathlib
 import re
 import shutil
+import zipfile
 
 import nbformat
 import pytest
 from nbclient import NotebookClient
 
-from conftest import river_file
+from conftest import FIX, river_file
 
 NOTEBOOK = pathlib.Path(__file__).resolve().parents[1] / "notebooks" / "riverpulse.ipynb"
 
 STAND_INS = """
 import dataclasses, sys
 sys.path.insert(0, {tests!r})
+get_ipython().kernel.getpass = lambda prompt: ""        # Enter, without a token
 import riverpulse
 from conftest import fake_terrarium_tile
 from riverpulse import sources
@@ -23,6 +25,43 @@ fetch, animate = riverpulse.fetch, riverpulse.animate
 riverpulse.fetch = lambda *a, **k: fetch(*a, **{{**k, "size": (96, 120), "ss": 1}})
 riverpulse.animate = lambda p, out, **k: animate(
     dataclasses.replace(p, q=p.q[:, :20], dates=p.dates[:20]), out, intro=0, outro=0, **k)
+"""
+
+IN_COLAB = """
+import shutil, types
+from conftest import write_synthetic_glofas
+
+typed = ["a wrong token", "the right token"]
+get_ipython().kernel.getpass = lambda prompt: typed.pop(0)
+
+def auth(key, check):
+    if key != "the right token":
+        raise RuntimeError("Copernicus does not know this token.")
+riverpulse.auth = auth
+
+def retrieve(request, target):
+    n, w, s, e = request["area"]
+    write_synthetic_glofas(target, start=request["year"][0] + "-01-02", bbox=(w, s, e, n))
+sources._retrieve = retrieve
+
+class SecretNotFoundError(Exception): pass
+class NotebookAccessError(Exception): pass
+class TimeoutException(Exception): pass
+
+def no_secret(name):
+    raise SecretNotFoundError(name)
+
+def upload(folder):
+    shutil.copy({upload!r}, folder)
+    return [folder]
+
+colab = types.ModuleType("google.colab")
+colab.userdata = types.SimpleNamespace(
+    get=no_secret, SecretNotFoundError=SecretNotFoundError,
+    NotebookAccessError=NotebookAccessError, TimeoutException=TimeoutException)
+colab.files = types.SimpleNamespace(upload=upload, download=lambda name: print("saved", name))
+sys.modules.setdefault("google", types.ModuleType("google"))
+sys.modules["google.colab"] = colab
 """
 
 
@@ -56,3 +95,34 @@ def test_every_cell_runs(notebook, tmp_path, monkeypatch):
     NotebookClient(notebook, timeout=300,
                    resources={"metadata": {"path": str(tmp_path)}}).execute()
     assert (tmp_path / "namibia_2025.mp4").stat().st_size > 0
+
+
+def test_your_own_place_works_without_running_the_demo_first(notebook, tmp_path, monkeypatch):
+    """Sign in (one typing mistake), draw a country, draw an uploaded area, make its film."""
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "cache"))
+    rivers = river_file(tmp_path, [(1, 2, 24.0, -29.0, 23.5, -28.8), (2, 0, 23.5, -28.8, 23.0, -28.7),
+                                   (3, 4, 18.9, -28.3, 18.5, -28.5), (4, 0, 18.5, -28.5, 18.1, -28.6)])
+    upload = tmp_path / "my study area.zip"
+    with zipfile.ZipFile(upload, "w") as z:
+        z.write(FIX / "two_basins.geojson", "GIS export/two_basins.geojson")
+
+    cell = {c.id: c for c in notebook.cells}
+    uploaded = nbformat.from_dict({**cell["yours"], "id": "uploaded"})
+    uploaded.source = uploaded.source.replace("upload_my_study_area = False", "upload_my_study_area = True")
+    assert uploaded.source != cell["yours"].source
+    stand_ins = STAND_INS.format(tests=str(NOTEBOOK.parents[1] / "tests"), rivers=str(rivers))
+    notebook.cells = [nbformat.v4.new_code_cell(stand_ins + IN_COLAB.format(upload=str(upload))),
+                      cell["install"], cell["sign-in"], cell["yours"], uploaded, cell["yours-film"]]
+    NotebookClient(notebook, timeout=300,
+                   resources={"metadata": {"path": str(tmp_path)}}).execute()
+
+    def printed(c):
+        return "".join(o.get("text", "") for o in c.outputs)
+
+    assert "does not know this token" in printed(cell["sign-in"])
+    assert "signed in" in printed(cell["sign-in"])
+    for c in (cell["yours"], uploaded):
+        assert any("image/png" in o.get("data", {}) for o in c.outputs), printed(c)
+    assert "saved two_basins_2024.mp4" in printed(cell["yours-film"])
+    assert (tmp_path / "two_basins_2024.mp4").stat().st_size > 0
+    assert "the right token" not in nbformat.writes(nbformat.v4.new_notebook(cells=notebook.cells[1:]))
