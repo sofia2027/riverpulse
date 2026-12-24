@@ -462,6 +462,7 @@ def animate(prepared, out, fps: int = FPS, per_day: int = PER_DAY, intro: float 
     """
     import time as _time
     started = _time.monotonic()
+    import shutil
     import subprocess
 
     from .builders import labels as make_labels, panel as make_panel
@@ -495,16 +496,21 @@ def animate(prepared, out, fps: int = FPS, per_day: int = PER_DAY, intro: float 
     frames.mkdir(parents=True, exist_ok=True)
 
     with sources.report(f"rendering {total} frames", total=total, progress=progress) as r:
+        last, last_day = None, None
         for i in range(total):
             p = frames / f"f_{i:05d}.png"
+            day = day_at(i, n_days, fps, per_day, intro)
             if not p.exists():
-                img = _frame_image(prepared, theme, day_at(i, n_days, fps, per_day, intro),
-                                   base, hk, hm, lay, res_labels, res_panel, bound)
                 # write then rename: a long render interrupted part-way must not leave a
                 # truncated PNG that the resume counts as finished
                 tmp = p.with_suffix(".png.part")
-                img.save(tmp, "PNG")
+                if day == last_day:         # held for the intro or the outro
+                    shutil.copyfile(last, tmp)
+                else:
+                    _frame_image(prepared, theme, day, base, hk, hm, lay, res_labels,
+                                 res_panel, bound).save(tmp, "PNG")
                 tmp.replace(p)
+            last, last_day = p, day
             r.update()
             if deadline is not None and _time.monotonic() - started > deadline:
                 done = sum(1 for _ in frames.glob("f_*.png"))

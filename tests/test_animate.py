@@ -120,3 +120,21 @@ def test_no_part_files_are_left_behind(tiles, tmp_path):
     riverpulse.animate(tiny(), tmp_path / "j.mp4", fps=10, per_day=1, intro=0.0,
                        outro=0.0, zoom=4, keep_frames=True)
     assert not list(_p.Path(cache.cache_dir(), "frames").rglob("*.part"))
+
+
+def test_a_film_that_stands_still_at_its_ends_draws_those_pictures_once(tiles, tmp_path, monkeypatch):
+    """In the notebook's film 105 of 469 pictures are the held first and last day."""
+    drawn, draw = [], render._frame_image
+
+    def spy(p, theme, day, *rest):
+        drawn.append(day)
+        return draw(p, theme, day, *rest)
+
+    monkeypatch.setattr(render, "_frame_image", spy)
+    riverpulse.animate(tiny(), tmp_path / "h.mp4", fps=10, per_day=1, intro=1.0, outro=1.0,
+                       zoom=4, keep_frames=True)
+    assert drawn == [0, 1, 2, 3, 4, 5]
+    pictures = [p.read_bytes() for p in sorted(cache.subdir("frames").rglob("f_*.png"))]
+    assert len(pictures) == 10 + 6 + 10
+    assert pictures[:11] == [pictures[0]] * 11 and pictures[15:] == [pictures[-1]] * 11
+    assert pictures[0] != pictures[-1]
