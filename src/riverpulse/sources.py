@@ -299,6 +299,17 @@ def _padded_bbox(frame_obj):
     return w - pad, s - pad, e + pad, n + pad
 
 
+def terrain_zoom(frame_obj) -> int:
+    """The level of detail the terrain needs: 8 for a country, more for a small study area.
+
+    Each level halves the size of a terrain pixel. One of them may cover three pixels of the
+    map; beyond that the relief breaks up into visible squares.
+    """
+    w, s, e, n = frame_obj.area.bbox
+    km = 40_075.0 * np.cos(np.radians((s + n) / 2)) / 256 / 2 ** 8      # one pixel at level 8
+    return 8 + int(np.clip(np.ceil(np.log2(km / (3 * frame_obj.km_per_px))), 0, 4))
+
+
 def _terrain_target(frame_obj, zoom: int) -> pathlib.Path:
     w, s, e, n = _padded_bbox(frame_obj)
     key = f"{w:.3f}_{s:.3f}_{e:.3f}_{n:.3f}_z{zoom}".replace("-", "m")
@@ -330,8 +341,10 @@ def _tile_xy(lon: float, lat: float, z: int) -> tuple[int, int]:
     return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
 
 
-def terrain(frame_obj, zoom: int = 8, progress=None) -> pathlib.Path:
+def terrain(frame_obj, zoom: int | None = None, progress=None) -> pathlib.Path:
     """Elevation over the frame's area, as a cached GeoTIFF in WGS84.
+
+    `zoom` is the level of detail; left out, it suits the size of the area.
 
     The hand-built projects stitched terrarium tiles into a custom .bin with a 256-byte
     JSON header. A GeoTIFF carries its own CRS and bounds and opens in QGIS, which is
@@ -341,6 +354,7 @@ def terrain(frame_obj, zoom: int = 8, progress=None) -> pathlib.Path:
     from rasterio.transform import from_bounds
 
     w, s, e, n = _padded_bbox(frame_obj)
+    zoom = terrain_zoom(frame_obj) if zoom is None else zoom
     target = _terrain_target(frame_obj, zoom)
     if target.exists():
         return target
@@ -386,7 +400,7 @@ def _tile_bounds(z: int, x0: int, y0: int, nx: int, ny: int):
     return west, south, east, north
 
 
-def import_legacy_terrain(frame_obj, bin_path, zoom: int = 8) -> pathlib.Path:
+def import_legacy_terrain(frame_obj, bin_path, zoom: int | None = None) -> pathlib.Path:
     """Convert one of the hand-built projects' .bin terrain files into the cache.
 
     The eighteen existing projects each stitched terrarium tiles into a custom file with a
@@ -402,6 +416,7 @@ def import_legacy_terrain(frame_obj, bin_path, zoom: int = 8) -> pathlib.Path:
     head = json.loads(raw[:256].decode().strip())
     dem = np.frombuffer(raw[256:], np.int16).reshape(head["ny"] * 256, head["nx"] * 256)
     bounds = _tile_bounds(head["z"], head["x0"], head["y0"], head["nx"], head["ny"])
+    zoom = terrain_zoom(frame_obj) if zoom is None else zoom
     target = _terrain_target(frame_obj, zoom)
     tr = from_bounds(*bounds, dem.shape[1], dem.shape[0])
     with rasterio.open(target, "w", driver="GTiff", height=dem.shape[0], width=dem.shape[1],
@@ -425,7 +440,7 @@ def read_terrain(path) -> np.ndarray:
         return src.read(1)
 
 
-def terrain_px(frame_obj, zoom: int = 8, progress=None) -> np.ndarray:
+def terrain_px(frame_obj, zoom: int | None = None, progress=None) -> np.ndarray:
     """Elevation sampled onto the frame's own raster, at supersample resolution."""
     import rasterio
     from scipy.ndimage import map_coordinates
@@ -495,7 +510,7 @@ def _check_glofas_file(path, area: Area, year: int, lat, lon, dates) -> None:
 
 def fetch(area: Area, year: int, size: tuple[int, int] | None = None, ss: int = 2,
           margin: float = 0.08, fill: float | None = None, min_upland: float | None = None,
-          months=None, system_version: str = "4_0", zoom: int = 8, progress=None,
+          months=None, system_version: str = "4_0", zoom: int | None = None, progress=None,
           glofas_file=None) -> Bundle:
     """Everything needed to draw an area: discharge, river network and terrain.
 

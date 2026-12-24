@@ -182,3 +182,40 @@ def test_terrain_is_georeferenced_in_mercator_not_in_latitude(monkeypatch, tmp_p
         lon, lat = inv.transform(x, y)
         expected = (0.5 - merc_y(lat) / (2 * np.pi * 6378137.0)) * n
         assert abs(float(z[py, 60]) - expected) < 2.0, (py, lat, z[py, 60], expected)
+
+
+KM40 = (15.7, -22.5, 16.1, -22.2)       # a catchment of about 40 km
+
+
+@pytest.mark.parametrize("bbox, zoom", [
+    ((11.7, -29.0, 25.3, -17.0), 8),    # Namibia
+    ((5.9, 45.8, 10.5, 47.8), 8),       # Switzerland
+    ((14.6, -23.4, 17.4, -21.2), 8),    # 300 km
+    (KM40, 11)])
+def test_a_small_study_area_gets_finer_terrain_than_a_country(bbox, zoom):
+    """At one fixed level, a 40 km catchment was drawn in squares of 13 by 13 pixels."""
+    f = riverpulse.frame(area_from_bbox(bbox))
+    assert sources.terrain_zoom(f) == zoom
+
+
+def test_fetch_and_still_use_the_same_terrain_without_being_told(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(sources, "_tile",
+                        lambda z, x, y: (asked.append(z), fake_terrarium_tile(z, x, y))[1])
+    monkeypatch.setattr(sources, "_hydrorivers_zip", lambda code, progress=None: rivers)
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "cache"))
+    rivers = river_file(tmp_path, [(1, 2, 16.0, -22.3, 15.9, -22.35), (2, 0, 15.9, -22.35, 15.8, -22.4)])
+    nc = write_synthetic_glofas(tmp_path, bbox=(15.5, -22.7, 16.3, -22.0))
+    b = riverpulse.fetch(area_from_bbox(KM40), 2025, ss=1, glofas_file=nc)
+    first = len(asked)
+    p = riverpulse.prepare(b)
+    riverpulse.still(p, date=p.dates[0], labels=False)
+    assert set(asked) == {11} and len(asked) == first
+
+
+def test_imported_terrain_is_used_for_a_small_area_too(monkeypatch, tmp_path):
+    monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path))
+    monkeypatch.setattr(sources, "_tile", None)         # nothing may be downloaded
+    f = riverpulse.frame(area_from_bbox(KM40), ss=1)
+    out = sources.import_legacy_terrain(f, write_legacy_terrain_bin(tmp_path / "old.bin"))
+    assert sources.terrain(f) == out

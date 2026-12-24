@@ -69,8 +69,9 @@ def _theme_sig(theme: Theme) -> str:
     return "|".join(bits)
 
 
-def _base_key(prepared, theme: Theme, zoom: int) -> str:
+def _base_key(prepared, theme: Theme, zoom: int | None) -> str:
     f = prepared.frame
+    zoom = sources.terrain_zoom(f) if zoom is None else zoom
     sig = (f"{f.proj}|{f.w}|{f.h}|{f.ss}|{f.km_per_px:.6f}|{f.cx:.3f}|{f.cy:.3f}|"
            f"{zoom}|{_theme_sig(theme)}")
     if getattr(f, "area", None) is not None:
@@ -116,7 +117,7 @@ def legend_text(prepared) -> tuple[str, str]:
     return head, sub
 
 
-def base_map(prepared, theme: Theme | None = None, zoom: int = 8, progress=None):
+def base_map(prepared, theme: Theme | None = None, zoom: int | None = None, progress=None):
     """The static map: paper, shaded relief, the country's shadow, the dormant network."""
     from PIL import Image, ImageDraw
     from scipy.ndimage import gaussian_filter, shift as nd_shift
@@ -337,8 +338,8 @@ def _draw_events(o, prepared, theme, lay, events, date):
 
 
 def still(prepared, date, out=None, theme: Theme | None = None, labels=None, events=None,
-          panel=None, zoom: int = 8, h_k: float | None = None, h_max: float | None = None,
-          progress=None):
+          panel=None, zoom: int | None = None, h_k: float | None = None,
+          h_max: float | None = None, progress=None):
     """One frame, drawn and optionally saved. Judge the look here before animating."""
     from PIL import Image, ImageDraw
 
@@ -448,7 +449,7 @@ def _ffmpeg() -> str:
 
 def animate(prepared, out, fps: int = FPS, per_day: int = PER_DAY, intro: float = INTRO,
             outro: float = OUTRO, crf: int = CRF, theme: Theme | None = None, labels=None,
-            events=None, panel=None, zoom: int = 8, h_k: float | None = None,
+            events=None, panel=None, zoom: int | None = None, h_k: float | None = None,
             h_max: float | None = None, progress=None, keep_frames: bool = False,
             deadline: float | None = None):
     """Draw every frame and encode the film.
