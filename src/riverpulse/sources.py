@@ -598,7 +598,7 @@ def fetch(area: Area, year: int, size: tuple[int, int] | None = None, ss: int = 
           glofas_file=None) -> Bundle:
     """Everything needed to draw an area: discharge, river network and terrain.
 
-    >>> b = riverpulse.fetch(riverpulse.area(country="Namibia"), 2025)
+    >>> b = riverpulse.fetch(riverpulse.area(country="South Africa"), 2025)
 
     `size` defaults to a canvas chosen from the area's shape; pass one to override.
     Each input is cached, so a second call for the same area and year costs nothing.

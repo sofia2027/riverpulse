@@ -90,18 +90,18 @@ def test_every_cell_runs(notebook, tmp_path, monkeypatch):
     _, places = rivers_on_the_list(notebook)
     rivers = river_file(tmp_path, [(i, 0, lon - 0.09, lat - 0.09, lon + 0.09, lat + 0.09)
                                    for i, (lon, lat) in enumerate(places.values(), start=1)])
-    shutil.copy(NOTEBOOK.with_name("namibia_2025.nc"), tmp_path)
+    shutil.copy(NOTEBOOK.with_name("south_africa_2025.nc"), tmp_path)
     notebook.cells.insert(0, nbformat.v4.new_code_cell(
         STAND_INS.format(tests=str(NOTEBOOK.parents[1] / "tests"), rivers=str(rivers))))
     NotebookClient(notebook, timeout=300,
                    resources={"metadata": {"path": str(tmp_path)}}).execute()
-    assert (tmp_path / "namibia_2025.mp4").stat().st_size > 0
+    assert (tmp_path / "south_africa_2025.mp4").stat().st_size > 0
 
 
 def test_your_own_place_works_without_running_the_demo_first(notebook, tmp_path, monkeypatch):
     """Sign in (one typing mistake), draw a country, draw an uploaded area, make its film."""
     monkeypatch.setenv("RIVERPULSE_CACHE", str(tmp_path / "cache"))
-    rivers = river_file(tmp_path, [(1, 2, 24.0, -29.0, 23.5, -28.8), (2, 0, 23.5, -28.8, 23.0, -28.7),
+    rivers = river_file(tmp_path, [(1, 2, 38.5, 0.1, 39.6, -0.5), (2, 0, 39.6, -0.5, 40.1, -1.5),
                                    (3, 4, 18.9, -28.3, 18.5, -28.5), (4, 0, 18.5, -28.5, 18.1, -28.6)])
     upload = tmp_path / "my study area.zip"
     with zipfile.ZipFile(upload, "w") as z:

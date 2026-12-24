@@ -18,8 +18,8 @@ htmlcov/
 # ...except the 30-reach synthetic stand-in the tests run on, built by
 # tests/fixtures/make_fixtures.py. Without it 92 tests fail on a fresh clone.
 !tests/fixtures/HydroRIVERS_v10_af_shp.zip
-# ...and except the year of Namibia the Colab notebook runs on.
-!notebooks/namibia_2025.nc
+# ...and except the year of South Africa the Colab notebook runs on.
+!notebooks/south_africa_2025.nc
 *.bin
 *.tif
 *.mp4

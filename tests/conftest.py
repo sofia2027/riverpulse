@@ -238,13 +238,14 @@ def fixture_reaches():
     return gpd.read_file(f"zip://{HR_ZIP}!HydroRIVERS_v10_af_shp/HydroRIVERS_v10_af.shp")
 
 
-def prepared(q=None, reference="median", eps=0.2, n_days=365, size=(120, 150)):
+def prepared(q=None, reference="median", eps=0.2, n_days=365, size=(120, 150),
+             bbox=(12.4, -23.6, 18.6, -21.0)):
     """A Prepared built straight from synthetic parts, without fetching anything."""
     from riverpulse.prepare import Prepared, build_segments
     from riverpulse.prepare import MatchReport
 
     rs = fixture_reaches()
-    f = riverpulse.frame(area_from_bbox((12.4, -23.6, 18.6, -21.0)), size=size, ss=1)
+    f = riverpulse.frame(area_from_bbox(bbox), size=size, ss=1)
     if q is None:
         rng = np.random.default_rng(1)
         q = rng.gamma(1.4, 3.0, (len(rs), n_days)).astype(np.float32)

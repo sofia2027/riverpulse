@@ -212,7 +212,7 @@ def area(country: str | None = None, file: str | pathlib.Path | None = None,
          name: str | None = None) -> Area:
     """The region to animate, from a country name or from a file.
 
-    >>> area(country="Namibia")
+    >>> area(country="South Africa")
     >>> area(file="my_basin.geojson", name="Kuiseb")
 
     A file may be anything geopandas reads — shapefile, GeoPackage, GeoJSON, KML — or a zip

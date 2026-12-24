@@ -443,7 +443,7 @@ https://essd.copernicus.org/articles/12/2043/2020/ when the file is written.
 
 **Revised 2026-12-24.** The CEMS-FLOODS licence does allow GloFAS data to be passed on, on the
 condition that readers are told the source. The Colab notebook therefore carries one small
-sample, `notebooks/namibia_2025.nc`, with the notice inside the file, in the notebook and in the
+sample, `notebooks/south_africa_2025.nc`, with the notice inside the file, in the notebook and in the
 README. The tests still run on synthetic flow.
 
 ### Release path

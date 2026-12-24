@@ -11,9 +11,9 @@
 [![GloFAS v4 reanalysis](https://img.shields.io/badge/GloFAS-v4%20reanalysis-E35E30?style=flat-square)](https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical)
 [![Open in Colab](https://img.shields.io/badge/Open%20in-Colab-F9AB00?style=flat-square&logo=googlecolab&logoColor=white)](https://colab.research.google.com/github/sofia2027/riverpulse/blob/main/notebooks/riverpulse.ipynb)
 
-<img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/acceptance/na_2025-03-22.png" width="430" alt="Namibia on 22 March 2025, the summer rains filling the interior">
+<img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/media/south-africa-2025-06-11.png" width="430" alt="South Africa on 11 June 2025: rivers in flood in the Eastern Cape, winter rain in the Western Cape">
 
-<sub>Namibia, 22 March 2025 &mdash; one frame of 835</sub>
+<sub>South Africa, 11 June 2025, during the floods in the Eastern Cape &mdash; one frame of 833</sub>
 
 </div>
 
@@ -23,7 +23,7 @@ running against its own normal.
 
 **Never used Python? [Open the notebook in Google Colab](https://colab.research.google.com/github/sofia2027/riverpulse/blob/main/notebooks/riverpulse.ipynb)** and click ▶ on
 each box, from top to bottom. You get a map of any day, a film of the whole year and the
-year of a single river, with Namibia in 2025 as the example. A Google account is all you
+year of a single river, with South Africa in 2025 as the example. A Google account is all you
 need for that: nothing to install, and no Copernicus account. The last part does the same
 for any other country, or for a study area you upload. It asks you to sign in to
 Copernicus first, which is free, and shows you how.
@@ -35,13 +35,13 @@ Germany, the USA, Saudi Arabia, Israel, France, the DRC and others.
 import riverpulse as rp
 
 rp.auth()                                        # Copernicus credentials, checked once
-area = rp.area(country="Namibia")                # or rp.area(file="my_basin.geojson")
+area = rp.area(country="South Africa")           # or rp.area(file="my_basin.geojson")
 
 d = rp.fetch(area, year=2025)                    # GloFAS + HydroRIVERS + terrain, cached
 p = rp.prepare(d)                                # reaches matched to cells, arid-safe
 
-rp.still(p, date="2025-03-22", out="check.png")  # judge one frame first
-rp.animate(p, "namibia.mp4", fps=30)
+rp.still(p, date="2025-06-11", out="check.png")  # judge one frame first
+rp.animate(p, "south_africa.mp4", fps=30)
 ```
 
 Nothing above needs a projection, a frame size, a ribbon scale or a single coordinate.
@@ -54,15 +54,15 @@ to `fetch()` if you would rather choose.
 
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/media/namibia-loop.gif" width="430" alt="Eight seconds of Namibia's 2025 flood season">
+<img src="https://raw.githubusercontent.com/sofia2027/riverpulse/main/docs/media/south-africa-loop.gif" width="430" alt="Nine seconds of South Africa's rivers, from February to June 2025">
 
-<sub>February to May 2025, the summer rains arriving and draining away</sub>
+<sub>February to June 2025: high water in the Limpopo, then in the Vaal and the Orange, then the floods in the Eastern Cape</sub>
 
 </div>
 
 A film is one frame per day of the year at 30 fps: ribbon height is discharge, colour is
 how that reach is running against its own median. The same five lines produced
-[South Africa](https://github.com/sofia2027/riverpulse/blob/main/docs/acceptance/za_2025-06-11.png) and
+[Namibia](https://github.com/sofia2027/riverpulse/blob/main/docs/acceptance/na_2025-03-22.png) and
 [Botswana](https://github.com/sofia2027/riverpulse/blob/main/docs/acceptance/bw_2025.png) without a hand-tuned number between them,
 and Switzerland the same way, in a square frame because it is wider than it is tall.
 
@@ -148,20 +148,21 @@ Four builders, all optional. Pass none of them and you still get a finished film
 
 ```python
 labels = rp.labels(
-    cities=["Windhoek", "Walvis Bay",
-            rp.Label("Gobabeb", 15.04, -23.56)], # not in the layer, so give a position
-    rivers=["Orange",
-            ("Cunene", "Kunene"),                # rename what Natural Earth calls it
-            rp.Label("Swakop", 16.3, -22.55)],
+    cities=["Johannesburg", "Cape Town",
+            ("Port Elizabeth", "Gqeberha"),      # rename what Natural Earth calls it
+            rp.Label("Mthatha", 28.78, -31.59)], # not in the layer, so give a position
+    rivers=["Orange", "Vaal",
+            rp.Label("Umzimvubu", 29.0, -30.95)],
 )
 
-rp.animate(p, "namibia.mp4",
+rp.animate(p, "south_africa.mp4",
            theme=rp.theme("paper"),              # rp.themes() lists them
            labels=labels,
-           events=[rp.event("2025-03-18", "2025-03-26", at=(14.5, -22.7),
-                            text="Swakop in flood")],
-           panel=rp.panel(title="Namibia's River Pulse",
-                          caption={1: "Summer rains", 7: "The dry months"}))
+           events=[rp.event("2025-06-09", "2025-06-13", at=(28.78, -31.59),
+                            text="Eastern Cape floods")],
+           panel=rp.panel(title="South Africa's River Pulse",
+                          caption={1: "Summer rains in the interior and the east",
+                                   7: "Winter rains in the Western Cape"}))
 ```
 
 `cities()` and `rivers()` find their own labels from bundled Natural Earth layers and rank
@@ -235,9 +236,9 @@ print(rp.citation())        # or rp.citation(fmt="bibtex")
 
 The package is MIT licensed. The data is not this package's to license: GloFAS is used
 under the CEMS-FLOODS datasets licence, which each user accepts themselves. The only GloFAS
-data here is the example of the Colab notebook, `notebooks/namibia_2025.nc`: daily flow for
-Namibia, cut out of the full file, with its values unchanged. It contains modified Copernicus
-Emergency Management Service information 2025. HydroRIVERS is free for commercial and
+data here is the example of the Colab notebook, `notebooks/south_africa_2025.nc`: daily flow
+for South Africa, cut out of the full file, with its values unchanged. It contains modified
+Copernicus Emergency Management Service information 2025. HydroRIVERS is free for commercial and
 non-commercial use and asks for a citation and a link to
 [hydrosheds.org](https://www.hydrosheds.org). Natural Earth is public domain. The bundled
 fonts are under the SIL Open Font License.

@@ -41,7 +41,7 @@ def test_the_only_glofas_data_here_is_the_notebook_sample_and_it_names_its_sourc
     import xarray as xr
     found = [p for d in ("docs", "notebooks", "src", "tests", "tools")
              for p in (ROOT / d).rglob("*.nc")]
-    assert [p.name for p in found] == ["namibia_2025.nc"]
+    assert [p.name for p in found] == ["south_africa_2025.nc"]
     with xr.open_dataset(found[0]) as d:
         assert ("Contains modified Copernicus Emergency Management Service information 2025"
                 in d.attrs["notice"])
@@ -61,8 +61,9 @@ def test_the_readme_example_of_labels_and_events_runs_as_printed(tmp_path, monke
     stub_all_downloads(monkeypatch, tmp_path)
     picture = tmp_path / "one.png"
     monkeypatch.setattr(riverpulse, "animate", lambda p, out, **options: riverpulse.still(
-        p, date="2025-03-22", out=picture, zoom=4, **options))      # one frame, same options
-    exec(block, {"rp": riverpulse, "p": prepared(q=np.ones((8, 90)))})
+        p, date="2025-06-11", out=picture, zoom=4, **options))      # one frame, same options
+    south_africa = prepared(q=np.ones((8, 200)), bbox=(16.4, -34.9, 33.0, -22.1))
+    exec(block, {"rp": riverpulse, "p": south_africa})
     assert picture.exists()
 
 

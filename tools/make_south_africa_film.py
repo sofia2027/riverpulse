@@ -1,9 +1,10 @@
-"""Render the full Namibia year as an MP4, from the data already on disk.
+"""Render the full South African year as an MP4, from the data already on disk.
 
-    python tools/make_namibia_film.py                 # run to completion
-    python tools/make_namibia_film.py --deadline 150  # work for 150s, then stop; rerun to continue
+    python tools/make_south_africa_film.py                 # run to completion
+    python tools/make_south_africa_film.py --deadline 150  # work for 150s, then stop; rerun to continue
 
 Nothing is downloaded. Frames are cached, so an interrupted run picks up where it left off.
+The pictures of South Africa in the README are frames of this film.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ def _reference_project(name: str) -> pathlib.Path:
     raise SystemExit(f"cannot find {name}; set RIVERPULSE_PROJECTS")
 
 
-REF = _reference_project("namibia_river_pulse")
+REF = _reference_project("south_africa_river_pulse")
 OUT = pathlib.Path(__file__).resolve().parents[1] / "output"
 
 
@@ -42,32 +43,36 @@ def main() -> int:
 
     OUT.mkdir(exist_ok=True)
     t0 = time.time()
-    area = rp.area(country="Namibia")
+    area = rp.area(country="South Africa")
     frame = rp.frame(area, size=(1080, 1350), ss=2)
-    sources.import_legacy_terrain(frame, REF / "data" / "na_terrain_z8.bin", zoom=8)
+    sources.import_legacy_terrain(frame, REF / "data" / "za_terrain_z8.bin", zoom=8)
     sources._hydrorivers_zip = lambda code, progress=None: REF / "data" / "HydroRIVERS_v10_af_shp.zip"
 
     reaches = sources.hydrorivers(area, min_upland=30.0)
-    q, lat, lon, dates = sources.read_glofas(REF / "data" / "glofas_v4_na_2025_daily.nc")
+    q, lat, lon, dates = sources.read_glofas(REF / "data" / "glofas_v4_za_2025_daily.nc")
     bundle = sources.Bundle(area, frame, reaches, q, lat, lon, dates,
                             sources._terrain_target(frame, 8), "4_0")
     bundle.year = 2025
     p = do_prepare(bundle)
 
-    summer = "Summer rains: the interior and the north fill up"
-    winter = "Winter dry season: the ephemeral rivers stop"
-    out = OUT / "namibia_river_pulse.mp4"
+    summer = "Summer rains: the interior and the east fill up"
+    winter = "Winter rains: the Western Cape's turn"
+    dry = "Dry season: most rivers shrink"
+    caption = {m: summer for m in (1, 2, 3, 4, 11, 12)}
+    caption |= {m: winter for m in (5, 6, 7, 8)} | {m: dry for m in (9, 10)}
+    out = OUT / "south_africa_river_pulse.mp4"
     try:
         rp.animate(
             p, out, fps=a.fps, per_day=a.per_day, deadline=a.deadline,
             labels=rp.labels(
-                cities=["Windhoek", "Walvis Bay", "Swakopmund", "Lüderitz", "Keetmanshoop",
-                        "Otjiwarongo", "Grootfontein"],
-                rivers=[("Cunene", "Kunene"), "Okavango", "Orange", rp.Label("Kuiseb", 15.6, -23.3),
-                        rp.Label("Swakop", 16.3, -22.55), rp.Label("Ugab", 14.0, -21.1)]),
-            panel=rp.panel(caption={m: (summer if m in (1, 2, 3, 4, 11, 12) else winter)
-                                    for m in range(1, 13)},
-                           credit="(c) 2026 Sofia Lazar"))
+                cities=["Johannesburg", "Cape Town", "Durban", "Bloemfontein", "East London",
+                        ("Port Elizabeth", "Gqeberha"), rp.Label("Polokwane", 29.45, -23.90)],
+                rivers=["Orange", "Vaal", "Tugela", rp.Label("Limpopo", 28.9, -22.75),
+                        rp.Label("Olifants", 30.6, -24.35), rp.Label("Umzimvubu", 29.0, -30.95),
+                        rp.Label("Breede", 20.9, -34.15)]),
+            events=[rp.event("2025-06-08", "2025-06-24", at=(28.9, -31.3),
+                             text="Eastern Cape floods - 9-11 June")],
+            panel=rp.panel(caption=caption, credit="(c) 2026 Sofia Lazar"))
     except TimeoutError as e:
         print(f"  {e}")
         return 2
