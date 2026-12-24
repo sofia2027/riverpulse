@@ -15,6 +15,8 @@ import warnings
 EWDS_HOST = "ewds.climate.copernicus.eu"
 EWDS_URL = f"https://{EWDS_HOST}/api"
 DATASET_URL = f"https://{EWDS_HOST}/datasets/cems-glofas-historical"
+PROFILE_URL = f"https://{EWDS_HOST}/profile"
+LICENCE = "cems-floods"         # what the store calls the CEMS-FLOODS datasets licence
 
 
 def _rc_path() -> pathlib.Path:
@@ -47,29 +49,58 @@ def _no_credentials() -> RuntimeError:
         f"  2. Put your personal access token in {_rc_path()}:\n"
         f"       url: {EWDS_URL}\n"
         "       key: <your-token>\n"
-        "  or call riverpulse.auth(url=..., key=...) to use them for this session only."
+        "  or call riverpulse.auth(key=...) to use it for this session only."
     )
 
 
-def auth(url: str | None = None, key: str | None = None) -> dict:
+def _ask_copernicus(url: str, key: str) -> None:
+    """Refuse a token the store does not know, and an account without the licence."""
+    from ecmwf.datastores import Client
+    from requests import HTTPError
+
+    store = Client(url=url, key=key, maximum_tries=1)
+    try:
+        store.check_authentication()
+    except HTTPError as e:
+        if e.response is None or e.response.status_code != 401:
+            raise
+        raise RuntimeError(
+            "Copernicus does not know this token. Copy the personal access token again from\n"
+            f"{PROFILE_URL}\n"
+            "Take only the code itself, not the word in front of it.") from None
+    if LICENCE not in {x["id"] for x in store.get_accepted_licences()}:
+        raise RuntimeError(
+            "The token works, but one step is missing: your account has to accept the\n"
+            "CEMS-FLOODS datasets licence. It is at the bottom of this page:\n"
+            f"{DATASET_URL}?tab=download#manage-licences")
+
+
+def auth(url: str | None = None, key: str | None = None, check: bool = False) -> dict:
     """Check that GloFAS credentials exist. Returns where they came from, never the key.
 
-    Nothing is written to disk. Passing `url` and `key` keeps them in memory for this
-    session, which is the way to reach EWDS when ~/.cdsapirc already points at CDS.
+    Nothing is written to disk. Passing a `key` keeps it in memory for this session, and
+    sends it to EWDS even when ~/.cdsapirc points at CDS.
+
+    `check` also asks Copernicus whether it knows the token and whether the licence of the
+    data is accepted, so a mistake shows now and not in the middle of `fetch`.
     """
     source = "argument"
-    if url is None or key is None:
-        rc_url, rc_key = _read_rc()
-        url, key, source = url or rc_url, key or rc_key, "cdsapirc"
+    if key is not None:
+        url, key = url or EWDS_URL, key.strip()
+    else:
+        rc_url, key = _read_rc()
+        url, source = url or rc_url, "cdsapirc"
     if not url or not key:
         raise _no_credentials()
     if EWDS_HOST not in url:
         warnings.warn(
             f"credentials point at {url!r}, but GloFAS historical data lives on "
             f"{EWDS_HOST}. If downloads fail with a 404, that is why: pass "
-            f"riverpulse.auth(url={EWDS_URL!r}, key=...) with your EWDS token.",
+            "riverpulse.auth(key=...) with your EWDS token.",
             UserWarning, stacklevel=2,
         )
+    if check:
+        _ask_copernicus(url, key)
     _SESSION["url"], _SESSION["key"] = url, key
     return {"url": url, "source": source, "ok": True}
 
