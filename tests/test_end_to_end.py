@@ -1,10 +1,12 @@
 """Task 15: the README example, start to finish, without touching the network."""
 import pathlib
+import re
 
+import numpy as np
 import pytest
 
 import riverpulse
-from conftest import area_from_bbox, stub_all_downloads
+from conftest import area_from_bbox, prepared, stub_all_downloads
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -50,6 +52,18 @@ def test_the_readme_shows_the_example_the_tests_run():
     for call in ("import riverpulse as rp", "rp.area(", "rp.fetch(", "rp.prepare(",
                  "rp.still(", "rp.animate("):
         assert call in readme, call
+
+
+def test_the_readme_example_of_labels_and_events_runs_as_printed(tmp_path, monkeypatch):
+    """People copy this block, so every place in it has to be one the package can find."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    [block] = [b for b in re.findall(r"```python\n(.*?)```", readme, re.S) if "rp.labels(" in b]
+    stub_all_downloads(monkeypatch, tmp_path)
+    picture = tmp_path / "one.png"
+    monkeypatch.setattr(riverpulse, "animate", lambda p, out, **options: riverpulse.still(
+        p, date="2025-03-22", out=picture, zoom=4, **options))      # one frame, same options
+    exec(block, {"rp": riverpulse, "p": prepared(q=np.ones((8, 90)))})
+    assert picture.exists()
 
 
 def test_the_readme_states_the_limitations():

@@ -64,7 +64,7 @@ def main() -> int:
                 cities=["Windhoek", "Walvis Bay", "Swakopmund", "Lüderitz", "Keetmanshoop",
                         "Otjiwarongo", "Grootfontein"],
                 rivers=[("Cunene", "Kunene"), "Okavango", "Orange", rp.Label("Kuiseb", 15.6, -23.3),
-                        rp.Label("Swakop", 15.3, -22.6), rp.Label("Ugab", 14.0, -21.1)]),
+                        rp.Label("Swakop", 16.3, -22.55), rp.Label("Ugab", 14.0, -21.1)]),
             panel=rp.panel(caption={m: (summer if m in (1, 2, 3, 4, 11, 12) else winter)
                                     for m in range(1, 13)},
                            credit="(c) 2026 Sofia Lazar"))

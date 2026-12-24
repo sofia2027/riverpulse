@@ -125,9 +125,10 @@ Four builders, all optional. Pass none of them and you still get a finished film
 ```python
 labels = rp.labels(
     cities=["Windhoek", "Walvis Bay",
-            ("Luederitz", "Lüderitz"),           # rename what Natural Earth calls it
             rp.Label("Gobabeb", 15.04, -23.56)], # not in the layer, so give a position
-    rivers=["Kuiseb", "Swakop", "Ugab"],
+    rivers=["Orange",
+            ("Cunene", "Kunene"),                # rename what Natural Earth calls it
+            rp.Label("Swakop", 16.3, -22.55)],
 )
 
 rp.animate(p, "namibia.mp4",
@@ -140,7 +141,8 @@ rp.animate(p, "namibia.mp4",
 ```
 
 `cities()` and `rivers()` find their own labels from bundled Natural Earth layers and rank
-them, so the starting point is a sensible list you edit rather than an empty one.
+them, so the starting point is a sensible list you edit rather than an empty one. A river you
+name is labelled where it runs through your area, even if most of it is in another country.
 
 ## Arid and ephemeral rivers
 

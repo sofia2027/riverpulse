@@ -1,5 +1,6 @@
 """Task 12: the four composable builders, and auto-defaults that need no coordinates."""
 import pytest
+from shapely.geometry import Point
 
 import riverpulse
 from conftest import area_from_bbox, prepared, fixture_reaches
@@ -139,6 +140,27 @@ def test_a_city_can_be_given_explicit_coordinates():
 def test_rivers_can_be_named_too():
     r = riverpulse.rivers(ZA, names=["Orange", "Vaal"])
     assert [x.name for x in r] == ["Orange", "Vaal"]
+
+
+@pytest.mark.parametrize("country, city, lon, lat", [
+    ("Spain", "Valencia", -0.4, 39.5),          # not the one in Venezuela
+    ("Chile", "Santiago", -70.7, -33.4),        # not the one in the Dominican Republic
+])
+def test_a_city_name_used_twice_means_the_one_in_the_area(country, city, lon, lat):
+    [c] = riverpulse.cities(riverpulse.area(country=country), names=[city])
+    assert (round(c.lon, 1), round(c.lat, 1)) == (lon, lat)
+
+
+@pytest.mark.parametrize("river", ["Orange", "Okavango", ("Cunene", "Kunene")])
+def test_a_named_river_is_labelled_where_it_meets_the_area(river):
+    """The middle of the whole Orange is far away in South Africa; Namibia has it as a border."""
+    [r] = riverpulse.rivers(NA, names=[river])
+    assert NA.geometry.distance(Point(r.lon, r.lat)) < 0.3
+
+
+def test_a_named_river_that_stays_outside_the_area_is_still_labelled():
+    [r] = riverpulse.rivers(NA, names=["Limpopo"])
+    assert r.name == "Limpopo" and 25 < r.lon < 34
 
 
 def test_labels_accepts_plain_strings():

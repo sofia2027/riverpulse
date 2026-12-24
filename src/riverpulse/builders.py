@@ -61,10 +61,26 @@ def _pick(entries, layer, name_col, area, what: str) -> list[Label]:
                 f"no {what} called {lookup!r} in the bundled Natural Earth layer.{hint} "
                 f"It holds the larger places only, so for anything it misses give the "
                 f"position yourself: riverpulse.Label({lookup!r}, lon, lat)")
-        geom = hit.iloc[0].geometry
-        pt = geom if geom.geom_type == "Point" else geom.interpolate(0.5, normalized=True)
+        pt = _spot(list(hit.geometry), area)
         out.append(Label(display, float(pt.x), float(pt.y)))
     return out
+
+
+def _spot(shapes, area):
+    """Where to write a name, given everything that carries it.
+
+    Names occur more than once (Valencia is in Spain and in Venezuela), and the middle of a long
+    river is often in another country. So take the place in the area, or the middle of the
+    longest stretch of river there. A name that stays outside the area goes where it is nearest.
+    """
+    a = area.geometry
+    nearest = min(shapes, key=a.distance)
+    if nearest.geom_type == "Point":
+        return nearest
+    x0, y0, x1, y1 = a.bounds
+    reach = a.buffer(0.02 * max(x1 - x0, y1 - y0))      # a river along the border is on the map too
+    here = max((s.intersection(reach) for s in shapes), key=lambda s: s.length)
+    return (here if here.length else nearest).interpolate(0.5, normalized=True)
 
 
 def cities(area, top: int = 8, names=None) -> list[Label]:
