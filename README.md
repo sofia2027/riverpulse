@@ -80,7 +80,8 @@ get you this package.
 GloFAS lives in the Copernicus **Early Warning Data Store**, which is separate from the
 Climate Data Store many people already use for ERA5.
 
-1. Make a free ECMWF account and accept the **CEMS-FLOODS datasets licence** on the
+1. Make a free ECMWF account, with an address from your work or university if you have
+   one, and accept the **CEMS-FLOODS datasets licence** on the
    [dataset page](https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical).
 2. Put your token in `~/.cdsapirc` (`%USERPROFILE%\.cdsapirc` on Windows):
 
@@ -100,6 +101,9 @@ take more than an hour. If your session ends in the meantime, ask for the same a
 year again: riverpulse finds the request in your account and waits for it, instead of
 sending a new one. If nothing has come after three hours, the request is probably stuck:
 delete it under [your requests](https://ewds.climate.copernicus.eu/requests) and ask again.
+Do that once, not over and over, and ask for one area at a time: Copernicus
+[may suspend accounts](https://forum.ecmwf.int/t/data-stores-service-protection-measures-affecting-data-downloads-and-account-access-cds-ads-ewds-ecds/15481)
+that send it many requests at once.
 
 ## Your own study area
 
