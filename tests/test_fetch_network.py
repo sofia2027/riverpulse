@@ -1,4 +1,6 @@
 """Task 6: the river network, the terrain, and the public fetch()."""
+import zipfile
+
 import numpy as np
 import pytest
 import rasterio
@@ -50,6 +52,42 @@ def test_hydrorivers_refuses_an_area_above_the_reach_ceiling(local_rivers, monke
     monkeypatch.setattr(sources, "REACH_CEILING", 5)
     with pytest.raises(ValueError, match="min_upland"):
         sources.hydrorivers(NA, min_upland=1)
+
+
+def river_file(tmp_path, reaches):
+    """A HydroRIVERS archive holding only these reaches: (id, next id, lon0, lat0, lon1, lat1)."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+    folder = tmp_path / "HydroRIVERS_v10_af_shp"
+    folder.mkdir()
+    gpd.GeoDataFrame(
+        [dict(HYRIV_ID=i, NEXT_DOWN=nxt, MAIN_RIV=reaches[-1][0], UPLAND_SKM=5000.0 + i,
+              DIS_AV_CMS=9.0, LENGTH_KM=30.0, ENDORHEIC=0,
+              geometry=LineString([(x0, y0), (x1, y1)]))
+         for i, nxt, x0, y0, x1, y1 in reaches],
+        crs=4326).to_file(folder / "HydroRIVERS_v10_af.shp", driver="ESRI Shapefile")
+    out = tmp_path / "HydroRIVERS_v10_af_shp.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        for f in folder.iterdir():
+            z.write(f, f"HydroRIVERS_v10_af_shp/{f.name}")
+    return out
+
+
+def test_a_border_river_that_comes_back_leaves_the_area_once(tmp_path, monkeypatch):
+    """The Orange crosses Namibia's drawn border 25 times. Its water was counted 25 times."""
+    area = area_from_bbox((15.0, -23.0, 18.0, -21.0), name="Border")
+    path = river_file(tmp_path, [
+        (1, 2, 15.2, -22.9, 15.6, -22.9),       # inside
+        (2, 3, 15.6, -23.1, 16.2, -23.1),       # just across the border...
+        (3, 4, 16.2, -22.9, 16.8, -22.9),       # ...and back
+        (4, 5, 16.8, -23.1, 17.2, -23.1),
+        (5, 6, 17.2, -22.9, 17.8, -22.9),
+        (6, 0, 17.8, -23.2, 18.4, -23.6)])      # gone for good
+    monkeypatch.setattr(sources, "_hydrorivers_zip", lambda code, progress=None: path)
+    r = sources.hydrorivers(area, min_upland=100)
+    assert list(r.HYRIV_ID) == [1, 3, 5]
+    leaves = ~r.NEXT_DOWN.isin(r.HYRIV_ID)
+    assert list(r.HYRIV_ID[leaves]) == [5]
 
 
 def test_terrain_writes_a_georeferenced_geotiff(monkeypatch, tmp_path):

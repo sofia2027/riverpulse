@@ -73,6 +73,16 @@ def test_a_river_leaving_by_land_counts_as_an_outlet():
     assert bool(p.outlet[0])
 
 
+def test_a_river_that_leaves_for_an_inland_sea_counts_but_one_that_ends_inside_does_not():
+    """The Okavango leaves Namibia for its delta in Botswana; the Ekuma ends in Etosha Pan."""
+    p = prepared()
+    nd = np.asarray(p.reaches["NEXT_DOWN"].values).copy()
+    nd[0], nd[1] = 999_999, 0
+    p.reaches.loc[:, "NEXT_DOWN"] = nd
+    p.reaches.loc[:, "ENDORHEIC"] = 1
+    assert list(np.flatnonzero(p.outlet)) == [0]
+
+
 # C6 -------------------------------------------------------------------------
 def test_the_legend_states_the_actual_reference_and_the_damping():
     head, sub = render.legend_text(prepared(reference="median", eps=0.2))

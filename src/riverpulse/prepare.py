@@ -380,12 +380,14 @@ class Prepared:
         NEXT_DOWN == 0 is a true sea outlet, but the network is clipped to the area while
         NEXT_DOWN is global, so a river flowing on into a neighbouring country has a
         downstream id that is simply not present. Counting only the first kind would omit
-        the Rhine from Germany and part of the Orange from South Africa.
+        the Rhine from Germany and part of the Orange from South Africa. That holds for a
+        river on its way to an inland sea too: the Okavango leaves Namibia for its delta in
+        Botswana. A river that ends in a pan inside the area does not leave it.
         """
         nd = np.asarray(self.reaches["NEXT_DOWN"].values)
         here = set(np.asarray(self.reaches["HYRIV_ID"].values).tolist())
-        leaves = np.array([x == 0 or x not in here for x in nd])
-        return leaves & (np.asarray(self.reaches["ENDORHEIC"].values) == 0)
+        crosses = np.array([x != 0 and x not in here for x in nd])
+        return crosses | self.sea_outlet
 
     @property
     def sea_outlet(self) -> np.ndarray:

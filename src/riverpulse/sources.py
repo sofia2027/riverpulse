@@ -220,16 +220,41 @@ def _hydrorivers_zip(code: str, progress=None) -> pathlib.Path:
     return target
 
 
+def _next_on_the_map(r, near) -> list[int]:
+    """The next reach downstream, looking across the border until the river comes back.
+
+    A border river crosses the drawn border again and again, because the two never agree
+    exactly. Without this every crossing counts as water leaving the area: 25 times for the
+    Orange in Namibia, which made the country's total four times too high.
+    """
+    here = set(r.HYRIV_ID.astype(int))
+    onward = dict(zip(near.HYRIV_ID.astype(int), near.NEXT_DOWN.astype(int)))
+
+    def follow(first: int) -> int:
+        k = first
+        while k and k not in here:
+            k = onward.get(k, 0)
+        return k or first
+
+    return [follow(k) for k in r.NEXT_DOWN.astype(int)]
+
+
 def hydrorivers(area: Area, min_upland: float | None = None, progress=None):
-    """The reaches inside an area, as a GeoDataFrame in EPSG:4326."""
+    """The reaches inside an area, as a GeoDataFrame in EPSG:4326.
+
+    NEXT_DOWN is the next reach inside the area: a river that crosses the border and comes
+    back carries on where it re-enters.
+    """
     import geopandas as gpd
 
     code = area.continent_code
     min_upland = default_min_upland(area) if min_upland is None else float(min_upland)
     zip_path = _hydrorivers_zip(code, progress=progress)
     inner = f"HydroRIVERS_v10_{code}_shp/HydroRIVERS_v10_{code}.shp"
-    r = gpd.read_file(f"zip://{zip_path}!{inner}", bbox=area.bbox)
-    r = r[r.UPLAND_SKM >= min_upland]
+    w, s, e, n = area.bbox
+    pad = 0.5           # degrees, to follow a border river that strays outside the box
+    near = gpd.read_file(f"zip://{zip_path}!{inner}", bbox=(w - pad, s - pad, e + pad, n + pad))
+    r = near[near.UPLAND_SKM >= min_upland]
     if len(r):
         r = r[r.intersects(area.geometry)].copy()
         r["geometry"] = r.geometry.intersection(area.geometry)
@@ -249,6 +274,7 @@ def hydrorivers(area: Area, min_upland: float | None = None, progress=None):
     missing = [c for c in _UPLAND_COLS if c not in r.columns]
     if missing:
         raise ValueError(f"HydroRIVERS file is missing columns {missing}")
+    r["NEXT_DOWN"] = _next_on_the_map(r, near)
     return r.reset_index(drop=True)
 
 
