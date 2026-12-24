@@ -146,6 +146,20 @@ instead, if you would rather see dry channels drawn as dry. Note that is a *high
 value: in hydrology Q95 conventionally means the flow exceeded 95% of the time, which is
 the opposite, so the name here is `p95` and `q95` warns.
 
+## Small streams, main channels and side rivers
+
+A GloFAS cell is about 5 km across and holds more than one small stream. A reach with less
+than 1,000 km² upstream therefore takes the shape of its cell's year and the size of its own
+long-term mean in HydroRIVERS. From 1,000 km² up, a reach shows what GloFAS has, so a wet year
+stays wet and a dry year dry. The exception, at any size, is a cell with more than five times
+the reach's mean. That is a bigger river passing by, and a side river should not carry its
+flood, so it is scaled down.
+
+`prepare(main_upland=...)` moves the 1,000 km², and `p.report` says how many reaches were
+scaled and how many kept the model's flow. Checked at the 490 US river gauges where it makes a
+difference, for 2019 and 2025: a main channel typically misses the measured mean by a factor
+of 1.6 this way, against 2.9 if it were scaled too. There is no such check for other countries.
+
 ## Limitations
 
 Please read these before publishing anything made with this package.
@@ -161,6 +175,10 @@ Please read these before publishing anything made with this package.
   basins, not one showed a declining flood peak. `rp.check.report(p)` reports the peak
   profile for your area and for each of its largest basins separately, and says what it
   actually sees rather than reaching for a verdict.
+- **One river file per area.** HydroRIVERS comes in nine files, split by river basin rather
+  than by continent: Arabia and Iran are in the Europe file, Sumatra is in the Australia file.
+  riverpulse picks the file from the shape of the area. An area across two of them, such as
+  Canada or Kazakhstan, gets the rivers of the larger part and a warning.
 - **The reanalysis starts in 1979.** Earlier events are unavailable.
 - **A film of year Y runs 1 January Y to 30 December Y.** GloFAS labels each 24-hour mean
   with the end of its window, so the values stamped 2 January describe 1 January, and the
