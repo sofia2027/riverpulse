@@ -81,11 +81,12 @@ def _base_key(prepared, theme: Theme, zoom: int) -> str:
 def content_key(prepared, theme: Theme, labels, panel, events) -> str:
     """A digest of everything drawn on top of the map.
 
-    Without this a second animate() with a new title or new labels reuses the cached
-    frames and silently produces the old film -- or, after an interrupted run, a film with
-    the old labels in its first half and the new ones in its second.
+    Without this a second animate() with a new title, new labels or other flows reuses the
+    cached frames and silently produces the old film -- or, after an interrupted run, a film
+    with the old labels in its first half and the new ones in its second.
     """
-    bits = [_theme_sig(theme), prepared.reference_label, f"{prepared.eps}"]
+    bits = [_theme_sig(theme), prepared.reference_label, f"{prepared.eps}",
+            hashlib.sha1(np.ascontiguousarray(prepared.q)).hexdigest()]
     for group in (labels.cities or [], labels.rivers or []):
         bits += [f"{l.name}@{l.lon:.4f},{l.lat:.4f}" for l in group]
     bits += [str(panel.title), str(panel.subtitle), str(panel.metric_kind),

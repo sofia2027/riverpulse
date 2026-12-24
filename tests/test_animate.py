@@ -102,6 +102,18 @@ def test_a_deadline_stops_cleanly_and_keeps_what_it_drew(tiles, tmp_path):
     assert (tmp_path / "i.mp4").exists()
 
 
+def test_a_film_continued_with_other_flows_starts_again(tiles, tmp_path):
+    """Stopped, then continued with a newer riverpulse or another main_upland, a film would
+    show the old flows in its first half and the new ones in its second."""
+    before, after = tiny(), tiny()
+    after.q[after.q.max(axis=1).argmin()] = 0.0     # a small river, so the height scale stays
+    for p in (before, after):
+        with pytest.raises(TimeoutError):
+            riverpulse.animate(p, tmp_path / "k.mp4", fps=10, per_day=1, intro=0.0,
+                               outro=0.0, zoom=4, deadline=0.0)
+    assert len(list((cache.cache_dir() / "frames").iterdir())) == 2
+
+
 def test_no_part_files_are_left_behind(tiles, tmp_path):
     from riverpulse import cache
     import pathlib as _p
